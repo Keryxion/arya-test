@@ -310,3 +310,68 @@ Next priorities/blockers:
 5. Bundled skips remain coverage gaps; provision supported test-owned nonbundled
    scenario before claiming authenticated download validation. No physical detector
    loading claim. Avoid model-heavy reruns during active deployment suites.
+
+## 2026-11-28
+
+Re-read original Claude session beginning/end: useful reports without pin-secret
+maintenance; #204 merge permission was historical. No merge/deployment authorized.
+Entry clean at `99c0862`, branch `improve/report-coverage-gaps`; preserved existing
+PR work. Suite main still `fbca170c36fa`; server main now `51813c8bf72e`.
+
+Current evidence and classification:
+- Latest completed Penny deployment `8116214849` is successful, linked to
+  [Crow 284](https://crow.tail707a6.ts.net/repos/8/pipeline/284). Alpha log says
+  Penny runs `98ee82196610`; independent Paseo SSH audit confirms clean checkout
+  and active gateway/home services. This is #241's pre-merge head; do not assume
+  current merged-main contents are deployed.
+- Latest [report](https://github.com/Keryxion/hermes-converse/pull/241#issuecomment-7225138246):
+  **229 passed, 2 skipped**, finished Nov 27 18:06 UTC, suite `fbca170c36fa`,
+  pytest exit 0. Manager corroborated report with full Crow log and deployment
+  status; worker independently checked new/reset/barge-in passed. Crow 285 is
+  another target, not newer Penny live evidence.
+- Preceding [Crow 280 report](https://github.com/Keryxion/hermes-converse/pull/239#issuecomment-7224493630):
+  **227 passed, 2 failed, 2 skipped**, server `718e85056f84`, same suite. New
+  returned 1006 vs required 4410; wake switch failed because model did not report
+  the failed switch. Close failure remains an intermittent protocol defect;
+  latest pass does not close it. Wake failure remains model/tool reporting
+  behavior of unresolved cause, not a download timeout or DNS evidence.
+- Both skipped download tests explicitly advertise bundled Hey Arya without a
+  model download. Coverage gap persists. Barge-in has a current pass but its
+  historical failures remain unexplained. No new infrastructure failure observed;
+  historical DNS and provider rate-limit incidents remain separate.
+- Deployed section 4 says to ignore later turn frames once ending applied.
+  Pending suite #22 guards actions only for late turn_done: late interrupted
+  still changes pending_interruption, and late speaking can report stale state.
+  Deterministic offline regression fails on #22 at pending_interruption='old'.
+  Classify this as a harness defect, not evidence of a Penny product failure.
+
+Actions/validation:
+- No competing Paseo worker or configured launch profile. Discovered providers/
+  models and delegated independent read-only deployment/close audit to
+  `a344cf7b-7ac4-433e-94ec-edaeb90e758b` using the
+  [Paseo skill](/Users/dturner/.agents/skills/paseo/SKILL.md). Inspected its results.
+  Worker confirms #239 (silent replies) and #241 (controls) do not fix close
+  cleanup ownership; existing cancellation race remains plausible, unproven.
+- Existing suite #17/#19/#20 and new #21/#22 are mergeable; #4 conflicts.
+  #21 pairs with server #240 wake arbitration; do not duplicate. #22 owns jig
+  compliance; reviewed against exact deployed client spec before follow-up.
+- Opened [suite #23](https://github.com/Keryxion/arya-test/pull/23), code `a08932e`,
+  branch `fix/jig-late-turn-isolation`, **stacked on #22**. Ignore applied-turn
+  frames in validation and device actions, preserving pending-ending checks.
+  PR22 baseline: **110 passed**. Regression fails before fix; follow-up:
+  **111 passed** across offline client/wake-validator/report suites; diff clean.
+  Isolated checkout `/tmp/arya-review-22`; original workspace branch preserved.
+- No live rerun, pipeline trigger, merge or deployment. No retries, deadline or
+  build-gate changes. Do not claim full live validation of pending jig changes.
+
+Next priorities/blockers:
+1. Review #22/#23 together, retarget #23 after #22 merges, then observe first
+   authorized live deployment with quiet/controls device behavior enabled.
+2. Deterministically reproduce new/reset close cleanup cancellation in server
+   tests; preserve 4410. No dedicated close fix verified; #219 is audio fencing,
+   #235 lazy session creation, #178/#234 barge-in/echo work. Correlated journal
+   evidence remains unavailable from previous audit; causality is not established.
+3. Review existing report #17/#19/#20; they are still absent from deployed suite
+   main. Capture durable CI traces before assigning wake/model/barge-in causes.
+4. Provision a supported test-owned nonbundled wake scenario for actual download
+   authentication/hash coverage. Current green includes two explicit gaps.
