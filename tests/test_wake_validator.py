@@ -81,3 +81,49 @@ async def test_download_verifier_rejects_public_and_corrupted_models(fault):
                 assert await verify_models(http, f'http://127.0.0.1:{port}', 'test-only', word) == {'open_wake_word': len(data)}
     finally:
         await runner.cleanup()
+
+
+async def test_model_switch_is_atomic_cached_and_remembered(tmp_path):
+    from arya_test.client import Client
+    import asyncio
+    import hashlib
+    c = Client('ws://server', 'key', 'jig', cache_dir=tmp_path, wake_word_format='open_wake_word')
+    import onnx
+    sample = onnx.helper.make_tensor_value_info('samples', onnx.TensorProto.FLOAT, [1])
+    output = onnx.helper.make_tensor_value_info('score', onnx.TensorProto.FLOAT, [1])
+    graph = onnx.helper.make_graph([onnx.helper.make_node('Identity', ['samples'], ['score'])],
+                                   'wake-fixture', [sample], [output])
+    model_bytes = onnx.helper.make_model(graph).SerializeToString()
+    replies, downloads = [], []
+    async def send(**frame):
+        replies.append(frame)
+    c.send = send
+
+    class Download:
+        status = 200
+        async def __aenter__(self): return self
+        async def __aexit__(self, *exc): pass
+        async def read(self): return model_bytes
+
+    class HTTP:
+        def get(self, url, **kwargs):
+            assert kwargs['headers'] == {'Authorization': 'Bearer key'}
+            downloads.append(url)
+            return Download()
+
+    c.http = HTTP()
+    digest = hashlib.sha256(model_bytes).hexdigest()
+    async def switch(phrase, sha):
+        await c._act(dict(type='set_wake_word', phrase=phrase, models={
+            'open_wake_word': dict(url='/model', sha256=sha)}))
+        await asyncio.gather(*c.tasks)
+        return replies[-1]
+    assert (await switch('Hey Sakura', digest))['status'] == 'ok'
+    assert (await switch('Another phrase', '1'*64))['error'] == 'hash_mismatch'
+    assert c.models.active == ('Hey Sakura', digest)
+    assert (await switch('Hey Sakura', digest))['status'] == 'ok'
+    model_bytes = b'malformed ONNX'
+    assert (await switch('Invalid', hashlib.sha256(model_bytes).hexdigest()))['error'] == 'load_failed'
+    assert len(downloads) == 3
+    restored = Client('ws://server', 'key', 'jig', cache_dir=tmp_path, wake_word_format='open_wake_word')
+    assert restored.models.active == c.models.active

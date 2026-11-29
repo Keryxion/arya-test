@@ -1,6 +1,7 @@
 """Async headless Arya: reads continuously, models speaker drain, validates frames."""
 import asyncio
 import contextlib
+from pathlib import Path
 import importlib.metadata
 import json
 import os
@@ -12,7 +13,8 @@ from dataclasses import dataclass, field
 import aiohttp
 
 from .audio import Opus, speech
-from .wake import validate_wake_word
+from .countdowns import Countdowns
+from .wake import ModelError, WakeModels, validate_wake_word
 
 # specs/client.md names no particular chat model, so the one the suite pins for
 # cheap, repeatable turns is configuration, not contract. A server that does not
@@ -66,14 +68,28 @@ class Client:
     # replaces TURN_LIMIT during an approval wait.
     APPROVAL_INACTIVITY = 30
 
-    def __init__(self, url, key, device=None, resume=None, auto_controls=True, **start):
+    def __init__(self, url, key, device=None, resume=None, auto_controls=True, alarms=None, cache_dir=None, **start):
         self.url, self.key = url, key
         # Section 2: wake-word devices send `quiet_interval: 1`.
         self.start = dict(type='start', assistant_name='Arya', device_name=device or f'arya-test-{uuid.uuid4().hex}',
                           input_rate=16000, output_rate=24000, quiet_interval=1)
         self.auto_controls = auto_controls
-        self.countdowns = {}
+        self.alarms = alarms if alarms is not None else Countdowns()
+        self.owns_alarms = alarms is None
+        self.countdowns = self.alarms.active
+        self.claim = self.wake_task = self.denial_task = None
+        self.capture_generation = 0
+        self.wake_buffer = bytearray()
+        self.wake_switch = asyncio.Lock()
+        self.audio_tail = b''
+        self.audio_lock = asyncio.Lock()
+        self.utterance_active = False
+        self.local_tones = []
+        self.last_state = None
+        self.state_revision = 0
         self.start.update(start)
+        cache = Path(cache_dir or os.getenv('XDG_CACHE_HOME', Path.home() / '.cache')) / 'arya-test'
+        self.models = WakeModels(cache, url, self.start['device_name'], start.get('wake_word_format', 'open_wake_word'))
         self.events, self.turns = [], {}
         self.pending_interruption = None
         self.pending_approvals = {}
@@ -102,6 +118,7 @@ class Client:
             self.ws = await self.http.ws_connect(self.url, protocols=protocols, max_msg_size=8*1024*1024)
             assert self.ws.protocol == ('hermes-voice-v1' if browser else None), 'wrong/secret subprotocol echoed'
             self.reader = asyncio.create_task(self._read())
+            self.start_at = time.monotonic()
             await self.send({**self.start, **({} if browser else {'key': self.key})})
             self.ready = await self.wait('ready')
             self._validate_ready()
@@ -233,16 +250,128 @@ class Client:
             self.failure = exc
         finally:
             self.closed = True
+            self._drop_wake()
+            if self.alarms.report == self.send:
+                self.alarms.report = None
             self.changed.set()
+
+    def _drop_wake(self):
+        self.capture_generation += 1
+        self.claim = None
+        self.wake_buffer.clear()
+        for task in (self.wake_task, self.denial_task):
+            if task and task is not asyncio.current_task():
+                task.cancel()
+        self.wake_task = self.denial_task = None
+
+    async def wake(self, pre_roll=b'', **signal):
+        """Simulate one local detection and the room microphone during arbitration."""
+        if self.closed or self.muted or self.activation or self.claim:
+            return None
+        if len(pre_roll) % 2:
+            raise ValueError('pre-roll must contain whole PCM16 samples')
+        self._drop_wake()
+        claim = uuid.uuid4().hex
+        self.claim = claim, self.models.active[0]
+        self.wake_buffer.extend(pre_roll)
+        self.pre_roll_bytes = len(pre_roll)
+        self.deadline = time.monotonic() + 1
+        await self.send(type='wake', claim_id=claim, wake_word=self.claim[1], **signal)
+        if self.claim and self.claim[0] == claim:
+            self.wake_task = asyncio.create_task(self._await_wake(claim))
+            await self.send(type='state', state='arbitrating')
+        return claim
+
+    async def capture(self, pcm):
+        """Inject PCM from the jig microphone, including while awaiting a decision."""
+        if len(pcm) % 2:
+            raise ValueError('capture must contain whole PCM16 samples')
+        if self.closed or self.muted:
+            return
+        if self.claim:
+            if time.monotonic() >= self.deadline:
+                await self._resolve_wake(True)
+            elif len(self.wake_buffer) + len(pcm) <= self.pre_roll_bytes + self.start['input_rate'] * 2:
+                self.wake_buffer.extend(pcm)
+                return
+            else:
+                self._drop_wake()
+                await self.send(type='state', state='standby')
+                return
+        if self.activation:
+            await self._send_samples(pcm, activation_only=True)
+
+    async def _await_wake(self, claim):
+        await asyncio.sleep(max(0, self.deadline - time.monotonic()))
+        if self.claim and self.claim[0] == claim:
+            await self._resolve_wake(True)
+
+    async def _resolve_wake(self, proceed):
+        # The headless microphone supplies silence between injected samples.
+        # Fill to the detection clock so timer scheduling never drops a block.
+        elapsed = min(1, max(0, time.monotonic() - (self.deadline - 1)))
+        size = self.pre_roll_bytes + int(elapsed * self.start['input_rate']) * 2
+        prefix = bytes(self.wake_buffer).ljust(size, b'\0')
+        self._drop_wake()
+        if self.muted or self.closed:
+            return
+        if not proceed:
+            await self.send(type='state', state='wake_denied')
+            self.denial_task = asyncio.create_task(self._end_denial())
+            return
+        generation = self.capture_generation
+        async with self.audio_lock:
+            if generation != self.capture_generation or self.closed or self.muted or self.ws.closed:
+                return
+            self.activation = True
+            self.local_tones.append('listening')
+            await self.send(type='state', state='listening')
+            await self._write_samples(prefix, activation_only=True, generation=generation)
+        self._start_ambient()
+
+    async def _end_denial(self):
+        await asyncio.sleep(1.5)
+        if not self.activation and not self.closed:
+            await self.send(type='state', state='standby')
+
+    async def _switch_word(self, word):
+        try:
+            async with asyncio.timeout(28):
+                async with self.wake_switch:
+                    await self.models.switch(self.http, self.url, self.key, word)
+            result = dict(status='ok')
+        except ModelError as exc:
+            result = dict(status='error', error=str(exc))
+        except (TimeoutError, OSError):
+            result = dict(status='error', error='download_failed')
+        if not self.closed:
+            await self.send(type='wake_word_set', phrase=word['phrase'], **result)
 
     async def _act(self, e):
         """What a conforming device does on receiving a validated server frame."""
         kind = e['type']
-        if kind == 'speaking':
-            await self.send(type='state', turn_id=e['turn_id'], state='speaking')
+        if kind == 'ready':
+            now = time.monotonic()
+            offset = (e['server_recv_unix_ms'] + e['server_send_unix_ms']) / 2000 - (self.start_at + now) / 2
+            await self.alarms.attach(self.send, offset)
+        if kind == 'set_wake_word' or (kind == 'ready' and 'wake_word' in e):
+            word = e if kind == 'set_wake_word' else e['wake_word']
+            validate_wake_word(word, self.start['wake_word_format'])
+            self.tasks.append(asyncio.create_task(self._switch_word(word)))
+        elif kind in ('wake_grant', 'wake_deny') and self.claim == (e.get('claim_id'), e.get('wake_word')):
+            await self._resolve_wake(time.monotonic() >= self.deadline or kind == 'wake_grant')
+        elif kind == 'error' and e.get('error') == 'bad_wake' and self.claim:
+            self._drop_wake()
+            await self.send(type='state', state='standby')
+        elif kind == 'speaking' or (kind == 'state' and e['state'] == 'speaking'):
+            self.state_revision += 1
+            if not self.muted and self.last_state != (e['turn_id'], 'speaking'):
+                await self.send(type='state', turn_id=e['turn_id'], state='speaking')
+                self.last_state = e['turn_id'], 'speaking'
         elif kind == 'state' and e['state'] in ('thinking', 'listening'):
             # A state that arrives while reply audio plays takes effect once it has drained.
-            self.tasks.append(asyncio.create_task(self._show(e['turn_id'], e['state'])))
+            self.state_revision += 1
+            self.tasks.append(asyncio.create_task(self._show(e['turn_id'], e['state'], self.state_revision)))
         elif kind == 'turn_done':
             t = self.turns[e['turn_id']]
             if t.applied:
@@ -259,7 +388,9 @@ class Client:
             self.tasks.append(t.drain)
         elif kind == 'quiet':
             if self.activation and e['quiet_seconds'] >= QUIET_THRESHOLD:
+                self._drop_wake()
                 self.activation = False
+                self.audio_tail = b''
                 await self.stop_ambient()
                 await self.send(type='state', state='standby')  # outside a turn: no turn_id
         elif kind == 'controls':
@@ -272,9 +403,9 @@ class Client:
                 'version': _version(), 'build': os.environ.get('ARYA_TEST_BUILD') or 'dev', 'platform': 'arya-test',
                 'diagnostics': {'muted': self.muted, 'activation': self.activation, 'connected': not self.closed}})
         elif kind == 'countdown' and 'deadline_unix_ms' in e:
-            self.countdowns[e['countdown_id']] = e
-        elif kind == 'countdown_cancel' and self.countdowns.pop(e['countdown_id'], None) is not None:
-            await self.send(type='countdown', countdown_id=e['countdown_id'], ended=True)
+            await self.alarms.receive(e)
+        elif kind == 'countdown_cancel':
+            await self.alarms.end(e['countdown_id'])
 
     async def send_controls(self):
         await self.send(type='controls', muted=self.muted)
@@ -283,6 +414,8 @@ class Client:
         """Mute as the device's own control does; unmuting always lands in standby (sections 4 and 12)."""
         if muted == self.muted:
             return
+        self._drop_wake()
+        self.audio_tail = b''
         listening = self.activation
         self.muted, self.activation = muted, False
         await self.stop_ambient()
@@ -291,11 +424,12 @@ class Client:
         if time.monotonic() >= max((t.speaker_until for t in self.turns.values()), default=0):
             await self.send(type='state', state='standby')  # not while a reply plays: leaving `speaking` is reported at the drain
 
-    async def _show(self, tid, state):
+    async def _show(self, tid, state, revision):
         t = self.turns[tid]
         await asyncio.sleep(max(0, t.speaker_until - time.monotonic()))
-        if not self.closed and not t.done and not t.interrupted and not self.muted:
+        if revision == self.state_revision and not self.closed and not t.done and not t.interrupted and not self.muted:
             await self.send(type='state', turn_id=tid, state=state)
+            self.last_state = tid, state
 
     def _audio(self, packet, now):
         assert self.pending_interruption is None, 'audio between interruption and completion'
@@ -457,18 +591,19 @@ class Client:
             volume = e.get('volume', 0)
             assert type(volume) in (int, float) and 0 <= volume <= 1, 'controls.volume is not a number from 0 to 1'
         if kind == 'approval_request':
-            assert e.get('approval_id') and e.get('turn_id')
+            assert e.get('approval_id')
             assert isinstance(e.get('summary'), str) and isinstance(e.get('command'), str)
             assert e.get('choices') and set(e['choices']) <= {'once', 'session', 'always', 'deny'}
             # A reconnect repeats a still-pending approval under the same id.
-            self.pending_approvals[e['approval_id']] = e['turn_id']
+            self.pending_approvals[e['approval_id']] = e.get('turn_id')
         if kind == 'approval_resolved':
             assert e.get('approval_id') and e.get('outcome') in ('approved', 'denied', 'expired', 'cancelled')
             self._approval_settled(e['approval_id'])
 
     def _approval_settled(self, approval_id):
         """Drop a pending approval and restart any absolute limit from zero."""
-        if self.pending_approvals.pop(approval_id, None) is not None:
+        if approval_id in self.pending_approvals:
+            del self.pending_approvals[approval_id]
             self.approval_epoch += 1
             self.changed.set()
 
@@ -497,7 +632,7 @@ class Client:
             # ends the wait, and its default `approvals.timeout` is 300 s.
             limit = deadline
             if self.pending_approvals:
-                limit = max(limit, self.last_frame + self.APPROVAL_INACTIVITY)
+                limit = self.last_frame + self.APPROVAL_INACTIVITY
             remaining = limit - time.monotonic()
             if remaining <= 0:
                 waiting = ' with an approval pending' if self.pending_approvals else ''
@@ -513,39 +648,73 @@ class Client:
         assert not self.closed, 'unexpected close'
         assert not any(e['type'] in forbidden for e in self.events[offset:]), f'unexpected {forbidden}'
 
-    async def pcm(self, data):
+    async def _send_samples(self, data, *, activation_only=False):
+        generation = self.capture_generation
+        async with self.audio_lock:
+            await self._write_samples(data, activation_only=activation_only, generation=generation)
+
+    async def _write_samples(self, data, *, activation_only, generation):
+        if self.closed or self.muted or generation != self.capture_generation or (activation_only and not self.activation):
+            return
+        if not self.encoder:
+            if data:
+                await self.ws.send_bytes(data)
+            return
+        block = self.start['input_rate'] // 50 * 2
+        data = self.audio_tail + data
+        end = len(data) // block * block
+        self.audio_tail = data[end:]
+        for pos in range(0, end, block):
+            if self.closed or self.muted or generation != self.capture_generation or (activation_only and not self.activation):
+                return
+            await self.ws.send_bytes(self.encoder.encode(data[pos:pos+block]))
+
+    async def pcm(self, data, *, activation_only=False):
         rate = self.start['input_rate']
         block = rate // 50 if self.encoder else rate * 30 // 1000
         size, seconds = block * 2, block/rate
         clock = asyncio.get_running_loop().time()
         for pos in range(0, len(data), size):
             frame = data[pos:pos+size].ljust(size, b'\0')
-            await self.ws.send_bytes(self.encoder.encode(frame) if self.encoder else frame)
+            if self.closed or self.muted or (activation_only and not self.activation):
+                return
+            await self._send_samples(frame, activation_only=activation_only)
             clock += seconds
             await asyncio.sleep(max(0, clock-asyncio.get_running_loop().time()))
 
     async def utterance(self, text, commit=True):
         assert not self.muted, 'cannot stream microphone while muted'
+        if self.claim or self.denial_task:
+            self._drop_wake()
         if not self.activation:
             self.activation = True
             await self.send(type='state', state='listening')  # outside a turn: no turn_id
         pcm = await speech(text, self.start['input_rate'])
+        self.utterance_active = True
         await self.stop_ambient()
-        offset = len(self.events)
-        await self.pcm(pcm)
-        if self.encoder:  # flush codec lookahead without resetting its stream state
-            await self.pcm(bytes(self.start['input_rate']//50*2*3))
-        if commit:
-            await self.send(type='endpointing', commit=True)
-        else:
-            await self.pcm(bytes(self.start['input_rate']*2*5))
-        self.ambient = asyncio.create_task(self._ambient())
+        try:
+            offset = len(self.events)
+            await self.pcm(pcm, activation_only=True)
+            if self.encoder:  # flush codec lookahead without resetting its stream state
+                await self.pcm(bytes(self.start['input_rate']//50*2*3), activation_only=True)
+            if commit:
+                await self.send(type='endpointing', commit=True)
+            else:
+                await self.pcm(bytes(self.start['input_rate']*2*5), activation_only=True)
+        finally:
+            self.utterance_active = False
+            self._start_ambient()
         return offset
+
+    def _start_ambient(self):
+        if self.activation and not self.closed and not self.muted and not self.utterance_active:
+            if self.ambient is None or self.ambient.done():
+                self.ambient = asyncio.create_task(self._ambient())
 
     async def _ambient(self):
         # Test microphone fixture: room silence between synthesized utterances.
-        while not self.closed:
-            await self.pcm(bytes(self.start['input_rate'] * 2 // 5))
+        while self.activation and not self.muted and not self.closed:
+            await self.pcm(bytes(self.start['input_rate'] * 2 // 5), activation_only=True)
 
     async def stop_ambient(self):
         if self.ambient:
@@ -562,14 +731,17 @@ class Client:
                 t.applied = True
                 action = t.action
                 if action in ('standby', 'mute'):
+                    self._drop_wake()
                     self.activation = False
+                    self.audio_tail = b''
                     await self.stop_ambient()
-                elif action == 'listen' and not self.muted:
+                elif not self.muted and (action == 'listen' or t.interrupted and not t.ours):
+                    if self.claim or self.denial_task:
+                        self._drop_wake()
                     self.activation = True
-                elif t.interrupted and not t.ours and not self.muted:
-                    self.activation = True  # the person spoke: listen, the continuation follows
                 await self.send(type='state', turn_id=tid,
                                 state='listening' if self.activation and not self.muted else 'standby')
+                self._start_ambient()
         finally:
             t.drained.set()
 
@@ -593,6 +765,13 @@ class Client:
         return done
 
     async def close(self):
+        self.closed = True
+        self.activation = False
+        self._drop_wake()
+        if self.alarms.report == self.send:
+            self.alarms.report = None
+        if self.owns_alarms:
+            await self.alarms.close()
         await self.stop_ambient()
         if self.ws and not self.ws.closed:
             # Closing the socket ends the session. No cancel: teardown is not a request to stop the assistant.
