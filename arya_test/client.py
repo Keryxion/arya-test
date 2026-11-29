@@ -124,8 +124,7 @@ class Client:
             self._validate_ready()
             if self.start.get('audio_format') == 'opus':
                 self.encoder = Opus(self.ready['input']['sample_rate'], encode=True)
-            if self.auto_controls:
-                await self.send_controls()  # section 12: report after every `ready`
+            await self.send_controls()  # section 12: report after every `ready`
             if select:
                 await self.select_model()
             return self
@@ -411,6 +410,13 @@ class Client:
             await self.alarms.end(e['countdown_id'])
 
     async def send_controls(self):
+        """Section 12: report what the device now has.
+
+        A device created with ``auto_controls=False`` reports nothing of its own accord: the
+        test sends every `controls` frame by hand, so that what the server answers a `set`
+        with is the report the test chose and not a second, racing one from the jig."""
+        if not self.auto_controls:
+            return
         await self.send(type='controls', muted=self.muted)
 
     async def set_muted(self, muted):
