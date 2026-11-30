@@ -4,6 +4,7 @@ Exercise the browser page's approval API, then use the issued token as an opaque
 credential through the independent client. Never log or persist either secret.
 """
 import asyncio
+import os
 import uuid
 
 import aiohttp
@@ -16,13 +17,23 @@ pytestmark = pytest.mark.live
 
 
 async def test_live_device_credential_voice_and_revocation(live_config):
-    voice_url, admin_key = live_config
+    voice_url, _ = live_config
     base = URL(voice_url).with_scheme("https").with_path("")
     label = "arya-test-oauth-" + uuid.uuid4().hex
-    headers = {"Authorization": "Bearer " + admin_key, "X-Converse-Device": "1"}
+    dashboard_url = os.getenv("ARYA_DASHBOARD_URL")
+    username = os.getenv("ARYA_DASHBOARD_USERNAME")
+    password = os.getenv("ARYA_DASHBOARD_PASSWORD")
+    if not all((dashboard_url, username, password)):
+        pytest.fail("OAuth onboarding requires ARYA_DASHBOARD_URL, ARYA_DASHBOARD_USERNAME and ARYA_DASHBOARD_PASSWORD")
+    dashboard = URL(dashboard_url)
+    if dashboard.scheme != "https" or not dashboard.host or dashboard.user or dashboard.query or dashboard.fragment:
+        pytest.fail("ARYA_DASHBOARD_URL must be the trusted HTTPS base URL")
+    api = dashboard / "api/plugins/hermes-converse"
+    headers = {"Origin": str(dashboard.origin())}
     credential_id, issued, revoked = None, False, False
     clients = []
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
+    timeout = aiohttp.ClientTimeout(total=30)
+    async with aiohttp.ClientSession(timeout=timeout) as http, aiohttp.ClientSession(timeout=timeout) as admin:
         async def poll(device_code):
             return await http.post(base / "v1/audio/oauth/token", data={
                 "client_id": "arya", "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
@@ -34,17 +45,17 @@ async def test_live_device_credential_voice_and_revocation(live_config):
             data = await response.json()
             expiry, interval, verification = data["expires_in"], data["interval"], data["verification_uri"]
             assert expiry == 900 and interval == 5
-            assert verification == str(base / "v1/audio/link")
+            assert verification == str(dashboard / "link")
             assert response.headers.get("Cache-Control") == "no-store"
-            page = await http.get(data["verification_uri"])
-            assert page.status == 200
-            assert "Authorize a voice client" in await page.text()
+            login = await admin.post(dashboard / "auth/password-login", headers=headers, allow_redirects=False,
+                                     json={"provider": "basic", "username": username, "password": password})
+            assert login.status == 200, "Dashboard sign-in failed"
 
             await asyncio.sleep(data["interval"])
             response = await poll(data["device_code"])
             assert response.status == 400
             assert (await response.json()).get("error") == "authorization_pending"
-            response = await http.post(base / "v1/audio/link", headers=headers, json={
+            response = await admin.post(api / "decide", headers=headers, json={
                 "user_code": data["user_code"], "label": label, "approved": True})
             assert response.status == 200
             await asyncio.sleep(data["interval"])
@@ -58,7 +69,7 @@ async def test_live_device_credential_voice_and_revocation(live_config):
             token = grant["access_token"]
             assert isinstance(token, str) and bool(token)
 
-            response = await http.get(base / "v1/audio/link/credentials", headers=headers)
+            response = await admin.get(api / "credentials", headers=headers)
             assert response.status == 200
             credential_id = next(row["id"] for row in (await response.json())["credentials"] if row["label"] == label)
             response = await poll(data["device_code"])
@@ -81,12 +92,12 @@ async def test_live_device_credential_voice_and_revocation(live_config):
 
             # Voice tokens do not authorize management or Hermes's general API.
             voice_headers = {**headers, "Authorization": "Bearer " + token}
-            response = await http.get(base / "v1/audio/link/credentials", headers=voice_headers)
+            response = await http.get(api / "credentials", headers=voice_headers, allow_redirects=False)
             assert response.status == 401
             response = await http.get(base / "v1/capabilities", headers=voice_headers)
             assert response.status == 401
 
-            response = await http.delete(base / ("v1/audio/link/credentials/" + credential_id), headers=headers)
+            response = await admin.delete(api / "credentials" / credential_id, headers=headers)
             assert response.status == 200
             revoked = True
             for client in clients:
@@ -100,11 +111,11 @@ async def test_live_device_credential_voice_and_revocation(live_config):
             closed = await asyncio.gather(*(client.close() for client in clients), return_exceptions=True)
             # Even a failed voice assertion must not leave a live test credential behind.
             if issued and not revoked and credential_id is None:
-                response = await http.get(base / "v1/audio/link/credentials", headers=headers)
+                response = await admin.get(api / "credentials", headers=headers)
                 assert response.status == 200, "Could not locate the temporary OAuth credential for cleanup"
                 credential_id = next((row["id"] for row in (await response.json())["credentials"]
                                       if row["label"] == label), None)
             if issued and not revoked and credential_id is not None:
-                response = await http.delete(base / ("v1/audio/link/credentials/" + credential_id), headers=headers)
+                response = await admin.delete(api / "credentials" / credential_id, headers=headers)
                 assert response.status == 200, "Test credential cleanup failed"
             assert not any(isinstance(result, BaseException) for result in closed), "Voice client cleanup failed"

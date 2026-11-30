@@ -66,7 +66,7 @@ conversation output. Crow logs include test failures and the triggering commit.
 The hermes-converse check runs on `deployment` events targeting `penny` and
 waits for the `alpha` deployment workflow to succeed. A failed deployment does
 not run the suite. The cloned contract comes from the deployment commit.
-Standalone manual runs test whatever revision Penny is serving.
+Standalone manual runs test whatever revision Penny is serving. The OAuth onboarding test uses a dashboard test account. Set `ARYA_DASHBOARD_URL` to its trusted HTTPS base URL (including any path prefix), plus `ARYA_DASHBOARD_USERNAME` and `ARYA_DASHBOARD_PASSWORD`.
 
 ## Coverage
 
