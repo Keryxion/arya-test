@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 import pytest
 import pytest_asyncio
+from arya_test.countdowns import Countdowns
 from arya_test.client import Client, AudioUnavailable, MODEL
 
 
@@ -18,10 +19,13 @@ def live_config():
 
 
 @pytest_asyncio.fixture
-async def client(live_config, request):
+async def client(live_config, request, tmp_path):
     clients = []
+    devices = {}
     async def create(browser=False, select=True, **start):
-        c = Client(*live_config, **start)
+        alarms = devices.get(start.get('device')) or Countdowns()
+        c = Client(*live_config, alarms=alarms, cache_dir=tmp_path, **start)
+        devices[c.start['device_name']] = alarms
         clients.append(c)
         try:
             return await c.connect(browser=browser, select=select)
@@ -33,6 +37,8 @@ async def client(live_config, request):
         await c.close()
         if c.failure:
             failures.append(str(c.failure))
+    for alarms in set(devices.values()):
+        await alarms.close()
     destination=Path('reports/traces')
     destination.mkdir(parents=True, exist_ok=True)
     name=hashlib.sha256(request.node.nodeid.encode()).hexdigest()[:16]
