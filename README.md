@@ -143,16 +143,15 @@ hash covers the manifest; it does not advertise a separate TFLite hash.
 
 Live result checks send all four documented error values and confirm the socket
 remains usable. A speech test asks the configured model to change the test-owned
-device's phrase to a different one, validates the resulting `set_wake_word`, and reports `load_failed`
-on that socket. It fails if the model does not invoke the tool. There is no
-undocumented tool-invocation or configuration endpoint in this harness.
+device's phrase to a different one, checks the automatic acknowledgement, and
+reconnects to verify the selection. The jig simulates wake detections with
+`Client.wake(pre_roll)` and accepts microphone samples with `Client.capture(pcm)`.
+Grant and timeout both release the buffered prefix, followed by room silence
+until another utterance or the end of the activation.
 
-These checks verify server wire behavior and downloads. The headless harness has
-no wake detector and never reports successful model loading. Physical clients
-must separately verify continued detection during downloads, atomic model/phrase
-switches, rollback, the 30-second response deadline, cache reuse, and persistence
-across restart. Local HTTP corruption/authentication tests are negative controls
-for the harness, not evidence for physical client behavior.
+The simulated detector caches verified model fixtures by SHA-256 and persists
+the active phrase and model per device. Hardware inference and acoustic wake
+accuracy require physical-client tests.
 
 Measured results and remaining failures: [wake-word validation](docs/wake-word-132-validation.md).
 

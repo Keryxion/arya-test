@@ -1,7 +1,6 @@
 """Live server wire checks. These do not test physical wake detectors."""
 import pytest
 from arya_test.wake import verify_models
-from tests.test_speech import assistant_text
 
 pytestmark = pytest.mark.live
 
@@ -18,8 +17,6 @@ async def test_ready_wake_models_authenticated_and_hash_verified(client, wake_wo
         word = await c.wait('set_wake_word', timeout=30)
     assert set(word['models']) == {wake_word_format}, 'live target offered no model in the device format'
     assert await verify_models(c.http, c.url, c.key, word)
-    # Headless client has no detector. Report unavailability, never pretend it loaded.
-    await c.send(type='wake_word_set', phrase=word['phrase'], status='error', error='model_unavailable')
     await c.select_model()
 
 
@@ -37,7 +34,7 @@ async def test_wake_result_frame_keeps_connection_usable(client, error):
 
 
 @pytest.mark.speech
-async def test_live_set_wake_word_reports_failure_on_same_socket(client):
+async def test_live_set_wake_word_switches_on_same_socket(client):
     c = await client(transcripts=True, wake_word_format='micro_wake_word')
     previous = c.ready['wake_word']['phrase']
     target = 'Hey Sakura' if previous != 'Hey Sakura' else 'Hey Arya'
@@ -45,13 +42,10 @@ async def test_live_set_wake_word_reports_failure_on_same_socket(client):
     command = await c.wait('set_wake_word', after=offset, timeout=120)
     assert command['phrase'] == target
     await verify_models(c.http, c.url, c.key, command)
-    # This exercises a real server command/result round trip. No physical loading claimed.
-    await c.send(type='wake_word_set', phrase=command['phrase'], status='error', error='load_failed')
-    done = await c.finish(offset)
-    reply = assistant_text(c, offset, turn_id=done['turn_id']).lower()
-    assert any(word in reply for word in ('fail', 'unable', 'could not', "couldn't", 'cannot', 'not changed')), 'model did not report the failed switch'
+    await c.finish(offset)
+    assert c.models.active[0] == target
     await c.select_model()
     device = c.start['device_name']
     await c.close()
     reconnected = await client(device=device, wake_word_format='micro_wake_word')
-    assert reconnected.ready['wake_word']['phrase'] == previous, 'failed switch was persisted'
+    assert reconnected.ready['wake_word']['phrase'] == target, 'successful switch was not persisted'

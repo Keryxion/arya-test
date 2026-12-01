@@ -156,10 +156,10 @@ async def test_bad_wake_keeps_socket(client, frame):
 
 async def test_wake_correlated_within_one_second(client):
     c = await client()
-    await c.send(type='wake',claim_id='wake-1',wake_word='Hey Arya',confidence=.9,volume=.1)
-    await c.wait('wake_grant',claim_id='wake-1',wake_word='Hey Arya',timeout=1)
+    claim = await c.wake(confidence=.9, volume=.1)
+    await c.wait('wake_grant',claim_id=claim,wake_word='Hey Arya',timeout=1)
     await c.quiet_for(.2, {'thinking','transcript','speaking'})
-    assert sum(e.get('claim_id')=='wake-1' for e in c.events)==1
+    assert sum(e.get('claim_id')==claim for e in c.events)==1
 
 
 async def test_wake_exact_phrases_are_independent(client):

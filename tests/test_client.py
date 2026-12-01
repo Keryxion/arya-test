@@ -241,6 +241,7 @@ def test_resumed_reply_needs_thinking_before_live_text():
 @pytest.mark.parametrize('action,activation,expected', [(None,True,True),(None,False,False),('standby',True,False),('listen',False,True)])
 async def test_playback_drain_preserves_or_changes_activation(action,activation,expected):
     c=Client('ws://invalid','unused')
+    c.ws=RecordingSocket()
     sent=[]
     async def send(**frame): sent.append(frame)
     c.send=send
@@ -251,6 +252,10 @@ async def test_playback_drain_preserves_or_changes_activation(action,activation,
     emit(c,**frame)
     await c._drain('a')
     assert c.activation is expected
+    if expected:
+        await asyncio.sleep(.01)
+        assert c.ws.audio
+    await c.stop_ambient()
     assert sent[-1]['state']==('listening' if expected else 'standby')
 
 
@@ -354,9 +359,9 @@ def test_replay_comparison_excludes_unrelated_outbound_turns():
 
 class RecordingSocket:
     closed=False
-    def __init__(self): self.frames=[]
+    def __init__(self): self.frames=[]; self.audio=[]
     async def send_json(self, frame): self.frames.append(frame)
-    async def send_bytes(self, data): pass
+    async def send_bytes(self, data): self.audio.append(data)
     async def close(self): self.closed=True
 
 
@@ -422,8 +427,10 @@ class Wire:
     def __new__(cls, **kw):
         c=Client('ws://invalid','unused',**kw)
         c.sent=[]
+        c.ws=RecordingSocket()
         async def send(data=None, **frame): c.sent.append(data if data is not None else frame)
         c.send=send
+        c.alarms.report=send
         return c
 
 
@@ -540,6 +547,9 @@ async def test_an_interruption_by_the_persons_speech_listens_but_our_own_cancel_
     await act(c,type='turn_done',turn_id='a')
     await asyncio.gather(*c.tasks)
     assert c.activation is expected
+    await asyncio.sleep(.01)
+    assert bool(c.ws.audio) == expected
+    await c.stop_ambient()
 
 
 async def test_sending_cancel_or_new_marks_the_interruption_as_ours():
@@ -567,11 +577,132 @@ async def test_a_server_state_applies_after_playback_drains_and_not_for_a_finish
 
 async def test_cancelling_a_countdown_it_holds_ends_it():
     c=Wire()
-    await act(c,type='countdown',countdown_id='c1',deadline_unix_ms=1,ring_seconds=900,sound='alarm-1')
+    await act(c,type='countdown',countdown_id='c1',deadline_unix_ms=time.time()*1000+60000,ring_seconds=900,sound='alarm-1')
     await act(c,type='countdown_cancel',countdown_id='unknown')
     assert not c.sent
     await act(c,type='countdown_cancel',countdown_id='c1')
     assert c.sent==[{'type':'countdown','countdown_id':'c1','ended':True}]
+
+
+@pytest.mark.parametrize('winner', ['grant', 'timer', 'late-deny'])
+async def test_wake_handoff_only_once(winner):
+    c = Wire()
+    claim = await c.wake(b'\x01\x00', volume=.4)
+    await c.capture(b'\x02\x00')
+    assert not c.ws.audio
+    decision = dict(claim_id=claim, wake_word='Hey Arya')
+    await act(c, type='wake_grant', claim_id='other', wake_word='Hey Arya')
+    assert not c.activation
+    if winner == 'timer':
+        await c.wake_task
+    else:
+        if winner == 'late-deny':
+            c.deadline = time.monotonic()
+        await act(c, type='wake_grant' if winner == 'grant' else 'wake_deny', **decision)
+    await act(c, type='wake_deny', **decision)
+    assert c.ws.audio[0].startswith(b'\x01\x00\x02\x00')
+    assert [f['state'] for f in c.sent if f['type'] == 'state'] == ['arbitrating', 'listening']
+    assert c.local_tones == ['listening']
+    assert c.activation and not c.claim
+    await c.close()
+
+
+@pytest.mark.parametrize('reason', ['deny', 'bad_wake', 'mute', 'overflow', 'close'])
+async def test_abandoned_or_denied_wake_never_streams(reason):
+    c = Wire()
+    claim = await c.wake(b'\x01\x00')
+    decision = dict(claim_id=claim, wake_word='Hey Arya')
+    if reason == 'deny':
+        await act(c, type='wake_deny', **decision)
+        assert c.sent[-1]['state'] == 'wake_denied'
+    elif reason == 'mute':
+        await c.set_muted(True)
+    elif reason == 'overflow':
+        await c.capture(bytes(32002))
+    elif reason == 'close':
+        await c.close()
+    else:
+        await act(c, type='error', error='bad_wake')
+    await act(c, type='wake_grant', **decision)
+    assert not c.ws.audio and not c.activation and not c.claim and not c.local_tones
+    await c.close()
+
+
+async def test_second_speaking_stretch_and_idle_approval():
+    c = Wire()
+    await act(c, type='speaking', turn_id='a')
+    await act(c, type='state', turn_id='a', state='listening')
+    await asyncio.gather(*c.tasks)
+    await act(c, type='state', turn_id='a', state='speaking')
+    assert [f['state'] for f in c.sent] == ['speaking', 'listening', 'speaking']
+    for extra in ({}, {'turn_id': None}):
+        await act(c, type='approval_request', approval_id='id', choices=['deny'],
+                  summary='Approve?', command='example', **extra)
+        assert 'id' in c.pending_approvals
+        await act(c, type='approval_resolved', approval_id='id', outcome='denied')
+    assert not c.pending_approvals and c.approval_epoch == 2
+
+
+async def test_countdown_clock_snooze_replay_and_disconnect():
+    c = Wire()
+    alarms = c.alarms
+    offset = alarms.offset + 60
+    await alarms.attach(c.send, offset)
+    now = (time.monotonic() + offset) * 1000
+    async def receive(cid, deadline, sound='alarm-1', ring=.2):
+        await act(c, type='countdown', countdown_id=cid, deadline_unix_ms=deadline,
+                  sound=sound, ring_seconds=ring)
+
+    await receive('old', now-6000)
+    assert c.sent[-1].get('ended')
+    await receive('a', now)
+    await asyncio.sleep(.01)
+    await receive('a', now)
+    await receive('b', now, 'alarm-2')
+    await asyncio.sleep(.01)
+    assert alarms.sound == 'alarm-1'
+    await receive('a', now+60000)
+    assert alarms.sound == 'alarm-2' and len(c.sent) == 3
+    alarms.report = None
+    await alarms.dismiss()
+    assert alarms.sound is None
+    await alarms.attach(c.send, offset)
+    assert c.sent[-1] == dict(type='countdown', countdown_id='b', ended=True)
+    await receive('b', now, 'alarm-2')
+    assert alarms.sound is None
+    await receive('c', now, ring=.01)
+    await asyncio.sleep(.04)
+    assert c.sent[-2:] == [dict(type='countdown', countdown_id='c', **{k: True})
+                           for k in ('ringing', 'ended')]
+    await c.close()
+
+
+async def test_mute_during_wake_handoff_discards_the_queued_prefix():
+    c = Wire()
+    claim = await c.wake(b'\x01\x00')
+    async with c.audio_lock:
+        decision = asyncio.create_task(act(c, type='wake_grant', claim_id=claim, wake_word='Hey Arya'))
+        await asyncio.sleep(0)
+        await c.set_muted(True)
+        await c.set_muted(False)
+    await decision
+    assert not c.activation and not c.local_tones and not c.ws.audio
+    await c.close()
+
+
+async def test_offline_ring_ends_and_reports_after_reconnect():
+    c = Wire()
+    now = time.time() * 1000
+    await act(c, type='countdown', countdown_id='short', deadline_unix_ms=now,
+              sound='alarm-4', ring_seconds=.03)
+    await asyncio.sleep(.01)
+    c.alarms.report = None
+    await asyncio.sleep(.05)
+    assert c.alarms.sound is None
+    await c.alarms.attach(c.send, c.alarms.offset)
+    assert c.sent == [dict(type='countdown', countdown_id='short', **{key: True})
+                      for key in ('ringing', 'ended')]
+    await c.close()
 
 
 async def test_late_frames_of_applied_turn_do_not_poison_the_next_turn():
