@@ -66,13 +66,13 @@ conversation output. Crow logs include test failures and the triggering commit.
 The hermes-converse check runs on `deployment` events targeting `penny` and
 waits for the `alpha` deployment workflow to succeed. A failed deployment does
 not run the suite. The cloned contract comes from the deployment commit.
-Standalone manual runs test whatever revision Penny is serving.
+Standalone manual runs test whatever revision Penny is serving. The OAuth onboarding test uses a dashboard test account. Set `ARYA_DASHBOARD_URL` to its trusted HTTPS base URL (including any path prefix), plus `ARYA_DASHBOARD_USERNAME` and `ARYA_DASHBOARD_PASSWORD`.
 
 ## Coverage
 
 | Contract | Executed checks |
 | --- | --- |
-| §1 authentication | Both auth paths, secret subprotocol not echoed, missing/bad keys, invalid first JSON/binary frames |
+| §1 authentication | Both auth paths, secret subprotocol not echoed, missing/bad keys, invalid first JSON/binary frames; OAuth device approval and one-time redemption, issued-token voice/model catalog access, management/API rejection, and revocation with 4401 |
 | §2 start and reconnect | Required/forbidden names, PCM and Opus rate matrix, invalid codec/rates, ready identities/timestamps, malformed Opus, 4503 refusal/PCM fallback, name/rate validation, attachment replacement, reconnect identity |
 | §3 controls/commands | Typed `endpointing` commit ends an utterance, exact-true commit, `on` applied beside a non-true commit, empty commit, closing the socket keeps the conversation, cancellation during capture and current/stale cancellation, command catalog, invalid/unknown commands, title/new, say/empty say |
 | §4 lifecycle/transcripts | Real speech and synthetic outbound speech, turn IDs, optional listen/standby/mute actions and no other value, ordered interruption/audio, text before audio, pacing, carried reconnect counters with an optional text snapshot, approvals suspending the suite's own turn limit for inactivity, opt-in transcripts, closing cursor, history/replay identity, barge-in |
