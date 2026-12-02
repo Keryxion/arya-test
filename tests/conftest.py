@@ -43,7 +43,9 @@ async def client(live_config, request, tmp_path):
     destination.mkdir(parents=True, exist_ok=True)
     name=hashlib.sha256(request.node.nodeid.encode()).hexdigest()[:16]
     (destination/(name+'.json')).write_text(json.dumps({'test':request.node.nodeid,
-        'connections':[{'events':c.events,'offending_frame':c.offending_frame,'failure':str(c.failure) if c.failure else None,
+        'connections':[{'close': {'peer_code': c.peer_close_code,
+        'local_code': c.ws.close_code if c.ws else None,
+        'transport_error': type(c.ws.exception()).__name__ if c.ws and c.ws.exception() else None}, 'events':c.events,'offending_frame':c.offending_frame,'failure':str(c.failure) if c.failure else None,
         'audio_bytes':{tid:len(t.pcm) for tid,t in c.turns.items()}} for c in clients]}, indent=2))
     if getattr(request.node, 'rep_call', None) is None or request.node.rep_call.passed:
         assert not failures, '; '.join(failures)

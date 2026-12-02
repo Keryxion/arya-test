@@ -705,6 +705,33 @@ async def test_offline_ring_ends_and_reports_after_reconnect():
     await c.close()
 
 
+@pytest.mark.parametrize('peer_code', [4410, 4400, None])
+async def test_reader_preserves_peer_close_even_when_acknowledgement_fails(peer_code):
+    from types import SimpleNamespace
+    import aiohttp
+
+    class ClosingSocket:
+        # Mirrors aiohttp after a peer CLOSE arrived but its acknowledgement failed.
+        close_code = 1006
+
+        async def receive(self):
+            kind = aiohttp.WSMsgType.CLOSE if peer_code is not None else aiohttp.WSMsgType.CLOSED
+            return SimpleNamespace(type=kind, data=peer_code)
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration  # aiohttp's iterator hides CLOSE frames
+
+    c = Client('ws://invalid', 'unused')
+    c.ws = ClosingSocket()
+    await c._read()
+    assert c.peer_close_code == peer_code
+    assert c.ws.close_code == 1006
+    assert c.closed and c.failure is None
+
+
 async def test_late_frames_of_applied_turn_do_not_poison_the_next_turn():
     c=Wire()
     await act(c,type='thinking',turn_id='old',tool_calls=0,reasoning_tokens=None)

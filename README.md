@@ -61,7 +61,11 @@ the log, and the result of the check is unchanged.
 JUnit is written to `reports/junit.xml`. Sanitized per-test frame traces and audio
 byte counts are written to `reports/traces/`; no API key, start-auth frame, raw
 audio, or provider configuration is recorded. Traces contain only test-owned
-conversation output. Crow logs include test failures and the triggering commit.
+conversation output. Traces also retain the peer close code, the final local
+close code, and the transport exception type. The new/reset close assertion checks
+the received peer code: aiohttp can report local `1006` after receiving `4410`
+if writing its close acknowledgement fails. No received close frame still fails
+that assertion. Crow logs include test failures and the triggering commit.
 
 The hermes-converse check runs on `deployment` events targeting `penny` and
 waits for the `alpha` deployment workflow to succeed. A failed deployment does
