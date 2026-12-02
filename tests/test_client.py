@@ -730,3 +730,19 @@ async def test_reader_preserves_peer_close_even_when_acknowledgement_fails(peer_
     assert c.peer_close_code == peer_code
     assert c.ws.close_code == 1006
     assert c.closed and c.failure is None
+
+
+async def test_late_frames_of_applied_turn_do_not_poison_the_next_turn():
+    c=Wire()
+    await act(c,type='thinking',turn_id='old',tool_calls=0,reasoning_tokens=None)
+    await act(c,type='turn_done',turn_id='old')
+    await asyncio.gather(*c.tasks)
+    sent=list(c.sent)
+    await act(c,type='interrupted',turn_id='old')
+    assert c.pending_interruption is None
+    await act(c,type='speaking',turn_id='old')
+    assert c.sent==sent
+    await act(c,type='thinking',turn_id='new',tool_calls=0,reasoning_tokens=None)
+    await act(c,type='speaking',turn_id='new')
+    c._audio(bytes(960),time.monotonic())
+    assert c.active_audio=='new'
