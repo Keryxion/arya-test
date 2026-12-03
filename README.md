@@ -214,6 +214,20 @@ Not checked: the announcement tone at the start of the audio, which would need t
 suite to render `tones.md` itself; an announcement waiting behind a reply; removal
 after 30 days and `device_removed`, which cannot be driven from outside the server;
 `address`, beyond being a string or `null`; the agent's `announce` tool; that a
-change reaches every admin connection, since each test opens one. How a device
-applies a `controls` frame is device behaviour: the headless client answers with
-whatever the test tells it to.
+change reaches every admin connection, since each test opens one.
+
+How a device answers a `controls` frame is device behaviour, and the jig has two
+modes for it. A default device (`auto_controls=True`) is a conforming §12 client:
+it reports after `ready`, applies the valid fields of every server `controls`
+frame and reports again, and reports after a `mute` action. Its reports carry
+only `muted`, because the jig has no volume of its own.
+`test_a_device_reports_mute_after_ready_and_applies_a_set` checks that side.
+
+The admin `set` tests attach their device with `auto_controls=False`. The jig
+still applies a valid `muted` change, but it sends no report of its own accord;
+the test sends every `controls` frame by hand. That is what makes the three
+answers to a `set` tellable apart: the device reports the applied value, reports
+a value it chose instead, or sends nothing and is shown unchanged after 2 s.
+An automatic report would race the report the test chose: it could answer a
+`set` that was meant to go unanswered, or reach the admin socket before the
+deliberately different value.
