@@ -379,9 +379,6 @@ class Client:
             t = self.turns[e['turn_id']]
             if t.applied:
                 return  # an ending already applied: ignore later frames of the turn
-            if t.action == 'mute':
-                await self.set_muted(True)  # `mute` applies on receipt, and is reported like any change
-                await self.send_controls()
             if t.drain:  # a second turn_done replaces the first: its pending action is dropped
                 t.drain.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
@@ -554,14 +551,14 @@ class Client:
                 t.failed = True
             elif kind == 'turn_done':
                 # "Handling `turn_done.next_action`": the server sends only
-                # listen, standby or mute, and never on a failed or interrupted
+                # listen or standby, and never on a failed or interrupted
                 # turn. A client treats any other value as absent, so that is
                 # what the drain acts on, but sending one is the server's fault.
                 action = e.get('next_action')
                 if 'next_action' in e:
-                    assert action in ('listen', 'standby', 'mute'), 'invalid next_action'
+                    assert action in ('listen', 'standby'), 'invalid next_action'
                 # Ignore `next_action` on a `turn_done` for a turn the device never saw start.
-                t.action = action if action in ('listen', 'standby', 'mute') and seen else None
+                t.action = action if action in ('listen', 'standby') and seen else None
                 if t.interrupted or t.failed:
                     assert 'next_action' not in e, 'terminal failure/interruption carries action'
                 if self.pending_interruption == tid:
@@ -736,7 +733,7 @@ class Client:
             if not self.closed:
                 t.applied = True
                 action = t.action
-                if action in ('standby', 'mute'):
+                if action == 'standby':
                     self._drop_wake()
                     self.activation = False
                     self.audio_tail = b''
@@ -766,7 +763,7 @@ class Client:
         # All of the reply's audio has arrived, so the drain is bounded by what
         # is left to play rather than by the turn limit.
         await asyncio.wait_for(t.drained.wait(), max(0, t.speaker_until - time.monotonic()) + 30)
-        if t.action in ('standby', 'mute'):
+        if t.action == 'standby':
             await self.stop_ambient()
         return done
 
