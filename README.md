@@ -75,7 +75,7 @@ Standalone manual runs test whatever revision Penny is serving.
 | §1 authentication | Both auth paths, secret subprotocol not echoed, missing/bad keys, invalid first JSON/binary frames |
 | §2 start and reconnect | Required/forbidden names, PCM and Opus rate matrix, invalid codec/rates, ready identities/timestamps, malformed Opus, 4503 refusal/PCM fallback, name/rate validation, attachment replacement, reconnect identity |
 | §3 controls/commands | Typed `endpointing` commit ends an utterance, exact-true commit, `on` applied beside a non-true commit, empty commit, closing the socket keeps the conversation, cancellation during capture and current/stale cancellation, command catalog, invalid/unknown commands, title/new, say/empty say |
-| §4 lifecycle/transcripts | Real speech and synthetic outbound speech, turn IDs, optional listen/standby/mute actions and no other value, ordered interruption/audio, text before audio, pacing, carried reconnect counters with an optional text snapshot, approvals suspending the suite's own turn limit for inactivity, opt-in transcripts, closing cursor, history/replay identity, barge-in |
+| §4 lifecycle/transcripts | Real speech and synthetic outbound speech, turn IDs, optional listen/standby actions and no other value, ordered interruption/audio, text before audio, pacing, carried reconnect counters with an optional text snapshot, approvals suspending the suite's own turn limit for inactivity, opt-in transcripts, closing cursor, history/replay identity, barge-in |
 | §5 silence | No wall-clock quiet, quiet from received samples. The quiet threshold and the longer wait after Talk are device behaviour and are not checked |
 | §6–7 flow and IDs | Real automatic endpointing and forced endpointing, repeated turns, turn correlation |
 | §8 wake | Correlated one-second decisions, exact phrase separation, invalid requests/signals; streaming without a wake claim |
@@ -116,7 +116,7 @@ crow --disable-update-check pipeline create Keryxion/arya-test --branch main
 The assertions target hermes-converse `76e1f3c` (merged #173).
 Normal completions may omit `next_action`; errors/interruption must omit it.
 The headless client preserves its activation across absent actions, honors
-explicit listen/standby, and stops upstream audio immediately for mute.
+explicit listen/standby.
 User transcripts require stored IDs and thinking before them. `say` has no
 transcripts; persisted server replies require closing cursors. Reconnect text
 snapshots are display-only, without cursors; resumed state precedes thinking,
@@ -219,8 +219,8 @@ change reaches every admin connection, since each test opens one.
 How a device answers a `controls` frame is device behaviour, and the jig has two
 modes for it. A default device (`auto_controls=True`) is a conforming §12 client:
 it reports after `ready`, applies the valid fields of every server `controls`
-frame and reports again, and reports after a `mute` action. Its reports carry
-only `muted`, because the jig has no volume of its own.
+frame and reports again. Its reports carry only `muted`, because the jig has
+no volume of its own.
 `test_a_device_reports_mute_after_ready_and_applies_a_set` checks that side.
 
 The admin `set` tests attach their device with `auto_controls=False`. The jig
@@ -231,3 +231,11 @@ a value it chose instead, or sends nothing and is shown unchanged after 2 s.
 An automatic report would race the report the test chose: it could answer a
 `set` that was meant to go unanswered, or reach the admin socket before the
 deliberately different value.
+
+## Contract update #275
+
+The assertions target [server PR #275](https://github.com/Keryxion/hermes-converse/pull/275),
+which removes `turn_done.next_action: "mute"`. The values are `listen` and
+`standby`; a server that sends `mute` fails the `invalid next_action` assertion,
+and the headless client treats it as absent. Muting by the device's own control
+or a `controls` frame is unchanged.

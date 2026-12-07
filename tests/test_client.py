@@ -24,7 +24,7 @@ def test_validator_rejects_liveness_after_done():
         c._validate({'type':'thinking','turn_id':'a','tool_calls':0,'reasoning_tokens':None},0)
 
 
-@pytest.mark.parametrize('value', ['invalid','Listen','',None,7])
+@pytest.mark.parametrize('value', ['invalid','Listen','mute','',None,7])
 def test_unknown_next_action_is_rejected_and_treated_as_absent(value):
     """Section 4: the server sends no other value; a client treats one as absent."""
     c=Client('ws://invalid','unused')
@@ -70,7 +70,7 @@ def emit(c, **frame):
     c.events.append(frame)
 
 
-@pytest.mark.parametrize('action', [None, 'listen', 'standby', 'mute'])
+@pytest.mark.parametrize('action', [None, 'listen', 'standby'])
 def test_completion_actions(action):
     c=Client('ws://invalid','unused')
     frame=dict(type='turn_done',turn_id='a')
@@ -475,16 +475,6 @@ async def test_an_idle_mute_commits_nothing():
     c=Wire()
     await act(c,type='controls',muted=True)
     assert not any(f['type']=='endpointing' for f in c.sent)
-
-
-async def test_mute_next_action_is_applied_on_receipt_and_reported():
-    c=Wire()
-    c.activation=True
-    await act(c,type='thinking',turn_id='a',tool_calls=0,reasoning_tokens=None)
-    await act(c,type='turn_done',turn_id='a',next_action='mute')
-    assert c.muted and c.sent[-1]=={'type':'controls','muted':True}
-    assert {'type':'endpointing','commit':True} in c.sent
-    await asyncio.gather(*c.tasks)
 
 
 async def test_client_diagnostics_is_answered_with_the_request_id():
