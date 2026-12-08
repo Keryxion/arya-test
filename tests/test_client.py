@@ -766,3 +766,19 @@ async def test_late_frames_of_applied_turn_do_not_poison_the_next_turn():
     await act(c,type='speaking',turn_id='new')
     c._audio(bytes(960),time.monotonic())
     assert c.active_audio=='new'
+
+
+def test_prepared_transcript_can_get_ahead_of_audio_and_remains_on_interruption():
+    """Prepared readable text is independent of synthesis and the PCM playback clock."""
+    c=Client('ws://invalid','unused',transcripts=True)
+    emit(c,type='thinking',turn_id='a',tool_calls=0,reasoning_tokens=None)
+    emit(c,type='transcript',turn_id='a',role='user',text='question',message_id='u1')
+    pieces=['First **paragraph**.\n\n', '- [Detail](https://example.org).']
+    for text in pieces:
+        emit(c,type='transcript',turn_id='a',role='assistant',text=text)
+    assert not c.turns['a'].pcm  # all prepared text can arrive before the first audio
+    emit(c,type='interrupted',turn_id='a')
+    emit(c,type='turn_done',turn_id='a')
+    assert c.turns['a'].interrupted and c.turns['a'].done
+    assert ''.join(f['text'] for f in c.events if f.get('role')=='assistant')==''.join(pieces)
+    assert not any(f.get('message_id') for f in c.events if f.get('role')=='assistant')
