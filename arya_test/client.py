@@ -106,6 +106,7 @@ class Client:
         self.offending_frame = None
         self.closed = False
         self.http = self.ws = self.reader = None
+        self.peer_close_code = None
         self.encoder = None
         self.ambient = None
         self.tasks = []
@@ -229,7 +230,15 @@ class Client:
 
     async def _read(self):
         try:
-            async for msg in self.ws:
+            while True:
+                msg = await self.ws.receive()
+                if msg.type == aiohttp.WSMsgType.CLOSE:
+                    # aiohttp may overwrite close_code with 1006 if acknowledging
+                    # this frame fails. Keep the code the peer actually sent.
+                    self.peer_close_code = msg.data
+                    break
+                if msg.type in (aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING):
+                    break
                 now = self.last_frame = time.monotonic()
                 if msg.type == aiohttp.WSMsgType.BINARY:
                     self._audio(msg.data, now)
