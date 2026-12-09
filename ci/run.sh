@@ -3,8 +3,16 @@ set -eu
 : "${ARYA_API_KEY:?Set the Penny API key through Crow secrets}"
 export ARYA_URL="${ARYA_URL:-wss://penny.z13.org/v1/audio/converse}"
 python -m pip install --disable-pip-version-check -q .
+rm -f reports/summary.md
 status=0
 python -m pytest --junitxml=reports/junit.xml || status=$?
+if [ ! -f reports/summary.md ]; then
+    mkdir -p reports
+    printf '## ❌ Arya live suite: run incomplete\n\nPytest exited with status `%s` before generating its summary. No coverage result is available for this invocation.\n' "$status" > reports/summary.md
+    if [ -n "${CI_PIPELINE_URL:-}" ]; then
+        printf '\n[Full log](%s)\n' "$CI_PIPELINE_URL" >> reports/summary.md
+    fi
+fi
 echo; cat reports/summary.md
 # The report is a courtesy: failing to post it never changes the result.
 python ci/post-report.py || echo "Report not posted (exit $?)"
