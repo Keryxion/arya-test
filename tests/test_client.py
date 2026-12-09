@@ -459,6 +459,18 @@ async def test_a_controls_frame_is_answered_even_when_nothing_changes_and_volume
     assert c.sent==[{'type':'controls','muted':False}]*2
 
 
+async def test_manual_controls_device_leaves_admin_reports_to_the_test():
+    """Admin tests must be able to choose a changed report or leave a set unanswered."""
+    c=Wire(auto_controls=False)
+    await act(c,type='controls',muted=True,volume=0.9)
+    await act(c,type='controls',volume=0.1)
+    assert c.muted
+    assert not any(f['type']=='controls' for f in c.sent)
+    await c.send(type='controls',muted=True,volume=0.35)
+    assert [f for f in c.sent if f['type']=='controls']==[
+        {'type':'controls','muted':True,'volume':0.35}]
+
+
 async def test_an_idle_mute_commits_nothing():
     c=Wire()
     await act(c,type='controls',muted=True)
