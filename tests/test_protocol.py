@@ -204,7 +204,7 @@ async def test_new_command_reconnect(client):
     e = await c.wait('command',name='new')
     assert isinstance(e.get('reply'),str) and 'error' not in e
     await asyncio.wait_for(c.reader,10)
-    assert c.ws.close_code==4410
+    assert c.peer_close_code==4410, f'peer close {c.peer_close_code}; local close {c.ws.close_code}'
     n = await client(device=c.start['device_name'],transcripts=True,after='unknown-cursor')
     assert n.ready['new_session'] is True
     assert n.ready['recipient_id']==c.ready['recipient_id']
@@ -293,7 +293,7 @@ async def test_reset_command_alias(client):
     e=await c.wait('command',name='reset')
     assert isinstance(e.get('reply'),str)
     await asyncio.wait_for(c.reader,10)
-    assert c.ws.close_code==4410
+    assert c.peer_close_code==4410, f'peer close {c.peer_close_code}; local close {c.ws.close_code}'
 
 
 async def test_opus_setup_or_explicit_unavailability(live_config):
