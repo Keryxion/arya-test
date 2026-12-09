@@ -238,7 +238,7 @@ def test_resumed_reply_needs_thinking_before_live_text():
         emit(c,type='transcript',turn_id='a',role='assistant',text='world')
 
 
-@pytest.mark.parametrize('action,activation,expected', [(None,True,True),(None,False,False),('standby',True,False),('listen',False,True)])
+@pytest.mark.parametrize('action,activation,expected', [(None,True,True),(None,False,False),('standby',True,False),('listen',False,True),('listen',True,True)])
 async def test_playback_drain_preserves_or_changes_activation(action,activation,expected):
     c=Client('ws://invalid','unused')
     c.ws=RecordingSocket()
