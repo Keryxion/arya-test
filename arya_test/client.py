@@ -661,7 +661,23 @@ class Client:
                            or (k == 'state' and v in ('thinking', 'speaking', 'listening'))
                            or (k == 'replay' and isinstance(v, bool))}
                 context = f' matching {filters}' if filters else ''
-                raise TimeoutError(f'timed out after {timeout}s waiting for {kind}{context}{waiting}')
+                # Fixed counters only; scope to this wait's offset and requested
+                # turn, without exposing IDs, transcript text or custom types.
+                counts = dict.fromkeys(('user', 'assistant', 'thinking', 'speaking',
+                                        'interrupted', 'turn_done', 'set_wake_word', 'error'), 0)
+                for e in self.events[after:]:
+                    if 'turn_id' in fields and e.get('turn_id') != fields['turn_id']:
+                        continue
+                    label = e['type']
+                    if label == 'transcript':
+                        label = e.get('role') if e.get('role') in ('user', 'assistant') else None
+                    elif label in ('user', 'assistant'):
+                        continue
+                    if label in counts:
+                        counts[label] += 1
+                observed = ' '.join(f'{k}={v if v <= 999 else "999+"}' for k, v in counts.items())
+                scope = 'after,turn' if 'turn_id' in fields else 'after'
+                raise TimeoutError(f'timed out after {timeout}s waiting for {kind}{context}{waiting}; events({scope}): {observed}')
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self.changed.wait(), remaining)
 
