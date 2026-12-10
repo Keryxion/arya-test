@@ -66,6 +66,12 @@ close code, and the transport exception type. The new/reset close assertion chec
 the received peer code: aiohttp can report local `1006` after receiving `4410`
 if writing its close acknowledgement fails. No received close frame still fails
 that assertion. Crow logs include test failures and the triggering commit.
+Timeouts include a fixed event histogram (`user`/`assistant` transcript roles,
+`thinking`, `speaking`, `interrupted`, `turn_done`, `set_wake_word`, `error`).
+`events(after)` counts only events after the wait's offset; `events(after,turn)`
+also restricts counts to the requested turn without printing its ID. Counts cap
+at `999+`; no frame text or custom event names are included. These counts show
+observed protocol stages, not the cause of a missing event or raw trace retention.
 
 The hermes-converse check runs on `deployment` events targeting `penny` and
 waits for the `alpha` deployment workflow to succeed. A failed deployment does
