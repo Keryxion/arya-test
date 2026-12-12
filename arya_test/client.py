@@ -16,7 +16,7 @@ from .audio import Opus, speech
 from .countdowns import Countdowns
 from .wake import ModelError, WakeModels, validate_wake_word
 
-# specs/client.md names no particular chat model, so the one the suite pins for
+# arya-specs/client.md names no particular chat model, so the one the suite pins for
 # cheap, repeatable turns is configuration, not contract. A server that does not
 # offer it keeps its own default instead of failing the run.
 MODEL = os.environ.get('ARYA_MODEL', 'free')

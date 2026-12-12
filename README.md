@@ -11,7 +11,7 @@ PCM16/20 ms mono Opus, and reports speaker drain at playback speed. Between
 utterances the synthetic microphone supplies room silence throughout an activation.
 Each connection pins a chat model with the session-scoped `model` command and
 verifies the route in the echoed command’s `current_model` snapshot before
-running a user turn. The model is `ARYA_MODEL`, `free` by default: `specs/client.md`
+running a user turn. The model is `ARYA_MODEL`, `free` by default: `arya-specs/client.md`
 names no model, so a server that does not offer this one keeps its own default
 instead of failing the run. Test devices have unique `arya-test-*` names.
 
@@ -45,11 +45,10 @@ negative controls run without credentials: `python -m pytest tests/test_client.p
 
 ## Contract and reports
 
-The contract is hermes-converse `specs/client.md`, and `specs/admin.md` for the
-admin socket. This repository keeps no copy
-of it: a test names the section it checks, and a contract change is followed by a
-change to the tests, not to a snapshot. Assertions follow the specification even
-when Penny disagrees.
+Tests cite the [Arya client protocol](https://github.com/Keryxion/arya-specs/blob/main/client.md)
+and the [Hermes Converse admin contract](https://github.com/Keryxion/hermes-converse/blob/main/specs/admin.md)
+by section. Keep the assertions aligned with those specifications even when
+Penny disagrees. This repository keeps no local snapshot.
 
 Each run writes `reports/summary.md`: the counts, every failure with its reason,
 and a link to the log. `ci/run.sh` prints it and `ci/post-report.py` posts it as
@@ -69,7 +68,7 @@ that assertion. Crow logs include test failures and the triggering commit.
 
 The hermes-converse check runs on `deployment` events targeting `penny` and
 waits for the `alpha` deployment workflow to succeed. A failed deployment does
-not run the suite. The cloned contract comes from the deployment commit.
+not run the suite. The workflow clones arya-test from its main branch.
 Standalone manual runs test whatever revision Penny is serving.
 
 ## Coverage
@@ -215,7 +214,7 @@ every attached device is an `arya-test-*` one, and otherwise reports a skip, whi
 is a gap in coverage. Every other announcement names its test device.
 
 Not checked: the announcement tone at the start of the audio, which would need the
-suite to render `tones.md` itself; an announcement waiting behind a reply; removal
+suite to render [Arya tones](https://github.com/Keryxion/arya-specs/blob/main/tones.md) itself; an announcement waiting behind a reply; removal
 after 30 days and `device_removed`, which cannot be driven from outside the server;
 `address`, beyond being a string or `null`; the agent's `announce` tool; that a
 change reaches every admin connection, since each test opens one.
