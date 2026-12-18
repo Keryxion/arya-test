@@ -2,4 +2,6 @@
 
 These files have copies or dependents in other Keryxion repositories; a change here also belongs there.
 
-- The tests assert Keryxion/hermes-converse `specs/client.md` and `specs/admin.md`: a contract change there needs the matching test change here.
+- Assert the [Arya client protocol](https://github.com/Keryxion/arya-specs/blob/main/client.md)
+  and the [Hermes Converse admin contract](https://github.com/Keryxion/hermes-converse/blob/main/specs/admin.md).
+  Update affected tests when either contract changes.
