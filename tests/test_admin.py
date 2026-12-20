@@ -1,4 +1,4 @@
-"""The admin socket (hermes-converse specs/admin.md) and the `controls` frame (specs/client.md section 12).
+"""The admin socket (hermes-converse specs/admin.md) and the `controls` frame (arya-specs/client.md section 12).
 
 The suite's client plays the device; nothing here imports or mocks the server.
 """
