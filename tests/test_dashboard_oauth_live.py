@@ -12,18 +12,21 @@ from playwright.async_api import Error, async_playwright
 from yarl import URL
 
 from arya_test.client import Client
-from arya_test.oauth import callback_code
+from arya_test.oauth import callback_code, dashboard_base
 
 pytestmark = pytest.mark.live
 
 
 @pytest.fixture
-def dashboard():
-    penny = os.getenv("ARYA_URL") == "wss://penny.z13.org/v1/audio/converse"
-    url = URL(os.getenv("ARYA_DASHBOARD_URL", "https://penny.z13.org/ui" if penny else ""))
-    if url.scheme != "https" or not url.host or url.user is not None or url.query or url.fragment:
-        pytest.fail("Set ARYA_DASHBOARD_URL to the trusted HTTPS dashboard base URL")
-    return url
+async def device_authorization(live_config):
+    base = URL(live_config[0]).with_scheme("https").origin()
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
+        response = await http.post(base / "v1/audio/oauth/device_authorization",
+                                   data={"client_id": "arya"}, allow_redirects=False)
+        assert response.status == 200
+        assert response.headers.get("Cache-Control") == "no-store"
+        data = await response.json()
+    return dashboard_base(URL(data["verification_uri"]), base), data
 
 
 @pytest.fixture
@@ -66,20 +69,17 @@ async def require_device_form(page):
         raise AssertionError("Dashboard sign-in completed but /link did not show the voice device code form") from None
 
 
-async def test_dashboard_device_link_page(page, dashboard):
+async def test_dashboard_device_link_page(page, device_authorization):
+    dashboard, _ = device_authorization
     await sign_in(page, dashboard, dashboard / "link")
     await require_device_form(page)
 
 
-async def test_dashboard_can_check_pending_device_code(live_config, dashboard, page):
-    """Exercise the dashboard RPC independently of the advertised URL and rendered form."""
+async def test_dashboard_can_check_pending_device_code(device_authorization, page):
+    """Exercise the dashboard RPC independently of the rendered form."""
+    dashboard, data = device_authorization
     await sign_in(page, dashboard, dashboard / "link")
-    base = URL(live_config[0]).with_scheme("https").origin()
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
-        response = await http.post(base / "v1/audio/oauth/device_authorization",
-                                   data={"client_id": "arya"}, allow_redirects=False)
-        assert response.status == 200
-        user_code = (await response.json())["user_code"]
+    user_code = data["user_code"]
 
     # Check without approving. The pending code expires without issuing a credential.
     api = dashboard / "api/plugins/hermes-converse/check"
@@ -96,7 +96,7 @@ async def dashboard_session(page, dashboard, admin):
     admin.cookie_jar.update_cookies({c["name"]: c["value"] for c in cookies}, dashboard)
 
 
-async def test_live_web_oauth_pkce(live_config, dashboard, page):
+async def test_live_web_oauth_pkce(live_config, page):
     voice_url, _ = live_config
     base = URL(voice_url).with_scheme("https").origin()
     redirect = URL(os.getenv("ARYA_WEB_REDIRECT_URI", "https://arya.keryxion.dev/"))
@@ -105,19 +105,17 @@ async def test_live_web_oauth_pkce(live_config, dashboard, page):
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
     client_params = {"client_id": "arya-web", "redirect_uri": str(redirect)}
-    api = dashboard / "api/plugins/hermes-converse/credentials"
-    headers = {"Origin": str(dashboard.origin())}
     timeout = aiohttp.ClientTimeout(total=30)
     async with aiohttp.ClientSession(timeout=timeout, cookie_jar=aiohttp.DummyCookieJar()) as http, \
-            aiohttp.ClientSession(timeout=timeout, headers=headers) as admin:
+            aiohttp.ClientSession(timeout=timeout, headers={"Origin": str(base)}) as admin:
         response = await http.get(base / "v1/audio/oauth/authorize", allow_redirects=False, params={
             **client_params, "response_type": "code", "state": state,
             "code_challenge_method": "S256", "code_challenge": challenge})
         if response.status != 302:
             pytest.fail(f"Web authorization returned HTTP {response.status}. Check the registered arya-web callback")
         link = URL(response.headers["Location"])
-        if link.with_query(None) != dashboard / "link" or not link.query.get("login"):
-            pytest.fail("Web authorization did not redirect to the trusted dashboard /link with a login handle")
+        dashboard = dashboard_base(link, base, web=True)
+        api = dashboard / "api/plugins/hermes-converse/credentials"
 
         # Capture navigation before it can send the code to the hosted app.
         callback = asyncio.get_running_loop().create_future()
@@ -178,9 +176,10 @@ async def test_live_web_oauth_pkce(live_config, dashboard, page):
             assert response.status == 200, "Web credential cleanup failed"
 
 
-async def test_live_device_credential_voice_and_revocation(live_config, dashboard, page):
+async def test_live_device_credential_voice_and_revocation(live_config, device_authorization, page):
+    dashboard, data = device_authorization
     voice_url, _ = live_config
-    base = URL(voice_url).with_scheme("https").with_path("")
+    base = URL(voice_url).with_scheme("https").origin()
     label = "arya-test-oauth-" + uuid.uuid4().hex
     api = dashboard / "api/plugins/hermes-converse"
     headers = {"Origin": str(dashboard.origin())}
@@ -195,14 +194,7 @@ async def test_live_device_credential_voice_and_revocation(live_config, dashboar
                 "device_code": device_code}, allow_redirects=False)
 
         try:
-            response = await http.post(base / "v1/audio/oauth/device_authorization", data={"client_id": "arya"}, allow_redirects=False)
-            assert response.status == 200
-            data = await response.json()
-            expiry, interval, verification = data["expires_in"], data["interval"], data["verification_uri"]
-            assert expiry == 900 and interval == 5
-            if verification != str(dashboard / "link"):
-                pytest.fail("Device verification_uri does not match the trusted dashboard /link URL")
-            assert response.headers.get("Cache-Control") == "no-store"
+            assert data["expires_in"] == 900 and data["interval"] == 5
             await sign_in(page, dashboard, dashboard / "link")
             await require_device_form(page)
             await dashboard_session(page, dashboard, admin)

@@ -1,5 +1,18 @@
-"""Callback checks performed before the Arya Web token exchange."""
+"""Validate dashboard links and the Arya Web callback."""
 from yarl import URL
+
+
+def dashboard_base(link: URL, origin: URL, *, web: bool = False) -> URL:
+    """Accept the dashboard prefix from Hermes only on the configured HTTPS origin."""
+    if (link.scheme != "https" or not link.host or link.user is not None
+            or link.origin() != origin or link.raw_name != "link" or link.fragment):
+        raise ValueError("Expected a dashboard /link URL on the configured HTTPS origin")
+    if web:
+        if len(link.query) != 1 or not link.query.get("login"):
+            raise ValueError("Expected a single dashboard login handle")
+    elif link.query:
+        raise ValueError("Unexpected query in device verification URI")
+    return link.parent
 
 
 def callback_code(location: str, redirect: URL, state: str, issuer: str) -> str:
