@@ -2,7 +2,6 @@
 import asyncio
 import base64
 import hashlib
-import json
 import os
 import secrets
 import uuid
@@ -115,6 +114,13 @@ async def test_live_web_oauth_pkce(live_config, dashboard, page):
         response = await admin.get(api, allow_redirects=False)
         assert response.status == 200
         existing = {row["id"] for row in (await response.json())["credentials"]}
+        # The dashboard knows the grant ID before exchange, even if the token response is lost.
+        details = await admin.post(api.parent / "login/request", json={"handle": link.query["login"]},
+                                   allow_redirects=False)
+        assert details.status == 200
+        identity = (await details.json()).get("credential_id")
+        if not isinstance(identity, str) or not identity.isalnum() or identity in existing:
+            pytest.fail("Dashboard must reserve a new credential ID before Web approval")
         try:
             await page.get_by_text("Connect Arya Web", exact=True).wait_for()
             await page.get_by_text(str(redirect), exact=False).wait_for()
@@ -131,15 +137,12 @@ async def test_live_web_oauth_pkce(live_config, dashboard, page):
             return await http.post(base / "v1/audio/oauth/token", data=exchange,
                                    headers={"Origin": origin}, allow_redirects=False)
 
-        response = await redeem()
-        assert response.status == 200, "PKCE token exchange failed"
-        grant = await response.json()
-        token = grant["access_token"]
-        # Web labels are shared. Only revoke this token's newly issued subject.
-        payload = token.split(".")[1]
-        identity = json.loads(base64.urlsafe_b64decode(payload + "==="))["sub"]
-        assert isinstance(identity, str) and identity.isalnum() and identity not in existing
         try:
+            response = await redeem()
+            assert response.status == 200, "PKCE token exchange failed"
+            grant = await response.json()
+            token = grant["access_token"]
+            assert isinstance(token, str) and bool(token)
             assert response.headers.get("Access-Control-Allow-Origin") == origin
             assert set(grant) == {"access_token", "token_type"} and grant["token_type"] == "Bearer"
             response = await redeem()

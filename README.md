@@ -95,7 +95,10 @@ advertised URLs and the actual approval controls for both flows. Web sign-in
 uses S256 PKCE and intercepts the callback before it reaches the hosted app.
 It checks state and issuer, redeems the code without cookies, checks replay
 rejection and opens a voice connection. Both tests revoke their temporary
-credentials. Missing configuration fails the checks.
+credentials. Web approval requires a gateway that returns a reserved
+`credential_id` from the dashboard's `login/request` endpoint. This lets the
+test revoke its own grant even if the token response is lost. Missing
+configuration fails the checks.
 
 ## Coverage
 
