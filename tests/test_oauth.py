@@ -62,3 +62,14 @@ def test_require_web_login_handle(query):
 def test_reject_device_link_query():
     with pytest.raises(ValueError):
         dashboard_base(URL(ISSUER + "/link?login=handle"), URL(ISSUER))
+
+
+@pytest.mark.parametrize("link_port,server_port,expected", [
+    (":443", "", ""), ("", ":443", ""), (":8443", ":8443", ":8443"),
+])
+def test_dashboard_effective_port(link_port, server_port, expected):
+    link = URL(ISSUER + link_port + "/ui/link")
+    origin = URL(ISSUER + server_port)
+    base = URL(ISSUER + expected + "/ui")
+    assert dashboard_base(link, origin) == base
+    assert dashboard_base(link.with_query(login="handle"), origin, web=True) == base

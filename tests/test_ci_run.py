@@ -23,6 +23,7 @@ def test_early_pytest_failure_posts_current_incomplete_result(tmp_path, stale, p
 @pytest.mark.parametrize("stage", ["Package", "Chromium"])
 def test_setup_failure_replaces_stale_summary_and_stops_before_pytest(tmp_path, stage):
     result, posted = run_ci(tmp_path, status=0, summary="should not run", stale=True, setup_failure=stage)
+    assert not (tmp_path / "reports/junit.xml").exists()
     assert result.returncode == 17
     assert f"{stage} installation exited with status `17`" in posted
     assert "incomplete" in posted and "old-green" not in posted
@@ -64,6 +65,7 @@ def run_ci(tmp_path, *, status, summary, stale=False, post_status=0, pipeline=No
     reports = tmp_path / 'reports'
     reports.mkdir()
     if stale:
+        (reports / "junit.xml").write_text("<testsuite/>")
         (reports / 'summary.md').write_text('✅ old-green')
     if summary is not None:
         (tmp_path / 'current.md').write_text(summary)

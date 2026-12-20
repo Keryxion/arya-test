@@ -139,22 +139,22 @@ async def test_live_web_oauth_pkce(live_config, page):
         if not isinstance(identity, str) or not identity.isalnum() or identity in existing:
             pytest.fail("Dashboard must reserve a new credential ID before Web approval")
         try:
-            await page.get_by_text("Connect Arya Web", exact=True).wait_for()
-            await page.get_by_text(str(redirect), exact=False).wait_for()
-            await page.get_by_role("button", name="Approve", exact=True).click()
-            location = await asyncio.wait_for(callback, 15)
-        except (Error, TimeoutError):
-            raise AssertionError("Dashboard did not show Arya Web consent and return to the callback") from None
+            try:
+                await page.get_by_text("Connect Arya Web", exact=True).wait_for()
+                await page.get_by_text(str(redirect), exact=False).wait_for()
+                await page.get_by_role("button", name="Approve", exact=True).click()
+                location = await asyncio.wait_for(callback, 15)
+            except (Error, TimeoutError):
+                raise AssertionError("Dashboard did not show Arya Web consent and return to the callback") from None
 
-        exchange = {**client_params, "grant_type": "authorization_code", "code_verifier": verifier,
-                    "code": callback_code(location, redirect, state, str(base))}
-        origin = str(redirect.origin())
+            exchange = {**client_params, "grant_type": "authorization_code", "code_verifier": verifier,
+                        "code": callback_code(location, redirect, state, str(base))}
+            origin = str(redirect.origin())
 
-        async def redeem():
-            return await http.post(base / "v1/audio/oauth/token", data=exchange,
-                                   headers={"Origin": origin}, allow_redirects=False)
+            async def redeem():
+                return await http.post(base / "v1/audio/oauth/token", data=exchange,
+                                       headers={"Origin": origin}, allow_redirects=False)
 
-        try:
             response = await redeem()
             assert response.status == 200, "PKCE token exchange failed"
             grant = await response.json()
@@ -223,7 +223,7 @@ async def test_live_device_credential_voice_and_revocation(live_config, device_a
             token = grant["access_token"]
             assert isinstance(token, str) and bool(token)
 
-            response = await admin.get(api / "credentials", headers=headers)
+            response = await admin.get(api / "credentials", headers=headers, allow_redirects=False)
             assert response.status == 200
             credential_id = next(row["id"] for row in (await response.json())["credentials"] if row["label"] == label)
             response = await poll(data["device_code"])
@@ -251,7 +251,7 @@ async def test_live_device_credential_voice_and_revocation(live_config, device_a
             response = await http.get(base / "v1/capabilities", headers=voice_headers)
             assert response.status == 401
 
-            response = await admin.delete(api / "credentials" / credential_id, headers=headers)
+            response = await admin.delete(api / "credentials" / credential_id, headers=headers, allow_redirects=False)
             assert response.status == 200
             revoked = True
             for client in clients:
@@ -265,11 +265,11 @@ async def test_live_device_credential_voice_and_revocation(live_config, device_a
             closed = await asyncio.gather(*(client.close() for client in clients), return_exceptions=True)
             # Even a failed voice assertion must not leave a live test credential behind.
             if redemption_started and not revoked and credential_id is None:
-                response = await admin.get(api / "credentials", headers=headers)
+                response = await admin.get(api / "credentials", headers=headers, allow_redirects=False)
                 assert response.status == 200, "Could not locate the temporary OAuth credential for cleanup"
                 credential_id = next((row["id"] for row in (await response.json())["credentials"]
                                       if row["label"] == label), None)
             if not revoked and credential_id is not None:
-                response = await admin.delete(api / "credentials" / credential_id, headers=headers)
+                response = await admin.delete(api / "credentials" / credential_id, headers=headers, allow_redirects=False)
                 assert response.status == 200, "Test credential cleanup failed"
             assert not any(isinstance(result, BaseException) for result in closed), "Voice client cleanup failed"

@@ -4,6 +4,11 @@ from yarl import URL
 
 def dashboard_base(link: URL, origin: URL, *, web: bool = False) -> URL:
     """Accept the dashboard prefix from Hermes only on the configured HTTPS origin."""
+    # Browsers omit explicit default ports, while yarl URL equality preserves them.
+    if link.is_default_port():
+        link = link.with_port(None)
+    if origin.is_default_port():
+        origin = origin.with_port(None)
     if (link.scheme != "https" or not link.host or link.user is not None
             or link.origin() != origin or link.raw_name != "link" or link.fragment):
         raise ValueError("Expected a dashboard /link URL on the configured HTTPS origin")
