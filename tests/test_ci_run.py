@@ -62,6 +62,7 @@ def run_ci(tmp_path, *, status, summary, stale=False, post_status=0, pipeline=No
     fake = tmp_path / 'python'
     fake.write_text('''#!/bin/sh
 if [ "$1 $2" = "-m pip" ]; then exit 0; fi
+if [ "$1 $2" = "-m playwright" ]; then exit 0; fi
 if [ "$1 $2" = "-m pytest" ]; then
   if [ -f current.md ]; then cp current.md reports/summary.md; fi
   exit "$PYTEST_STATUS"

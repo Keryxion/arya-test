@@ -23,6 +23,7 @@ Python 3.11+, `espeak-ng`, `ffmpeg`, and `libopus0` are required.
 python3 -m venv .venv
 . .venv/bin/activate
 pip install .
+python -m playwright install --with-deps --only-shell chromium
 export ARYA_URL=wss://penny.z13.org/v1/audio/converse
 export ARYA_MODEL=free   # optional; empty leaves the server's own default
 # Set ARYA_API_KEY through your secret manager, without committing it.
@@ -75,16 +76,32 @@ observed protocol stages, not the cause of a missing event or raw trace retentio
 The hermes-converse check runs on `deployment` events targeting `penny` and
 waits for the `alpha` deployment workflow to succeed. A failed deployment does
 not run the suite. The workflow clones arya-test from its main branch.
-Standalone manual runs test whatever revision Penny is serving. The OAuth
-onboarding test uses a dashboard test account. Set `ARYA_DASHBOARD_URL` to its
-trusted HTTPS base URL (including any path prefix), plus
-`ARYA_DASHBOARD_USERNAME` and `ARYA_DASHBOARD_PASSWORD`.
+Standalone manual runs test whatever revision Penny is serving.
+
+### Dashboard OAuth
+
+Run `python -m pytest tests/test_dashboard_oauth_live.py` to check both sign-in
+flows in headless Chromium. Set `ARYA_DASHBOARD_USERNAME` and
+`ARYA_DASHBOARD_PASSWORD` for a dashboard test account. The manual Crow job
+uses secrets `arya_dashboard_username` and `arya_dashboard_password`. The
+hermes-converse deployment job also needs these environment variables.
+`ARYA_DASHBOARD_URL` is the trusted HTTPS base including any path prefix.
+It defaults to `https://penny.z13.org/ui` only for the Penny URL above.
+Set `ARYA_WEB_REDIRECT_URI` if the registered Arya Web callback differs
+from `https://arya.keryxion.dev/`.
+
+The suite opens the dashboard link page independently, then checks the gateway's
+advertised URLs and the actual approval controls for both flows. Web sign-in
+uses S256 PKCE and intercepts the callback before it reaches the hosted app.
+It checks state and issuer, redeems the code without cookies, checks replay
+rejection and opens a voice connection. Both tests revoke their temporary
+credentials. Missing configuration fails the checks.
 
 ## Coverage
 
 | Contract | Executed checks |
 | --- | --- |
-| §1 authentication | Both auth paths, secret subprotocol not echoed, missing/bad keys, invalid first JSON/binary frames; OAuth device approval and one-time redemption, issued-token voice/model catalog access, management/API rejection, and revocation with 4401 |
+| §1 authentication | Both auth paths, secret subprotocol not echoed, missing/bad keys, invalid first JSON/binary frames; OAuth Web PKCE and device approval and one-time redemption, issued-token voice/model catalog access, management/API rejection, and revocation with 4401 |
 | §2 start and reconnect | Required/forbidden names, PCM and Opus rate matrix, invalid codec/rates, ready identities/timestamps, malformed Opus, 4503 refusal/PCM fallback, name/rate validation, attachment replacement, reconnect identity |
 | §3 controls/commands | Typed `endpointing` commit ends an utterance, exact-true commit, `on` applied beside a non-true commit, empty commit, closing the socket keeps the conversation, cancellation during capture and current/stale cancellation, command catalog, invalid/unknown commands, title/new, say/empty say |
 | §4 lifecycle/transcripts | Real speech and synthetic outbound speech, turn IDs, optional listen/standby actions and no other value, ordered interruption/audio, text before audio, pacing, carried reconnect counters with an optional text snapshot, approvals suspending the suite's own turn limit for inactivity, opt-in transcripts, closing cursor, history/replay identity, barge-in |

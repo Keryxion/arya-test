@@ -3,6 +3,7 @@ set -eu
 : "${ARYA_API_KEY:?Set the Penny API key through Crow secrets}"
 export ARYA_URL="${ARYA_URL:-wss://penny.z13.org/v1/audio/converse}"
 python -m pip install --disable-pip-version-check -q .
+python -m playwright install --with-deps --only-shell chromium
 rm -f reports/summary.md
 status=0
 python -m pytest --junitxml=reports/junit.xml || status=$?
