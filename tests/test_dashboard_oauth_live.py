@@ -3,6 +3,7 @@ import asyncio
 import base64
 import hashlib
 import os
+import re
 import secrets
 import uuid
 
@@ -47,7 +48,9 @@ async def sign_in(page, dashboard, link):
     if not username or not password:
         pytest.fail("Set ARYA_DASHBOARD_USERNAME and ARYA_DASHBOARD_PASSWORD")
     try:
-        await page.goto(str(link), wait_until="domcontentloaded")
+        response = await page.goto(str(link), wait_until="domcontentloaded")
+        if response is None or not response.ok:
+            pytest.fail(f"Dashboard link returned HTTP {response.status if response else 'unknown'}")
         await page.locator('input[name=password]').wait_for()
         if URL(page.url).with_query(None).with_fragment(None) != dashboard / "login":
             pytest.fail("Unexpected dashboard login destination")
@@ -69,15 +72,26 @@ async def require_device_form(page):
         raise AssertionError("Dashboard sign-in completed but /link did not show the voice device code form") from None
 
 
-async def test_dashboard_device_link_page(page, device_authorization):
-    dashboard, _ = device_authorization
+@pytest.fixture
+async def dashboard_home(page, live_config):
+    """Discover Penny's Webapp independently of the OAuth endpoints."""
+    origin = URL(live_config[0]).with_scheme("https").origin()
+    await page.goto(str(origin), wait_until="domcontentloaded")
+    webapp = page.get_by_role("link", name=re.compile(r"^Webapp\b", re.I))
+    href = await webapp.evaluate("a => a.href")
+    return dashboard_base(URL(href) / "link", origin)
+
+
+async def test_dashboard_device_link_page(page, dashboard_home):
+    dashboard = dashboard_home
     await sign_in(page, dashboard, dashboard / "link")
     await require_device_form(page)
 
 
-async def test_dashboard_can_check_pending_device_code(device_authorization, page):
+async def test_dashboard_can_check_pending_device_code(device_authorization, page, dashboard_home):
     """Exercise the dashboard RPC independently of the rendered form."""
-    dashboard, data = device_authorization
+    _, data = device_authorization
+    dashboard = dashboard_home
     await sign_in(page, dashboard, dashboard / "link")
     user_code = data["user_code"]
 

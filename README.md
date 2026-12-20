@@ -85,15 +85,15 @@ flows in headless Chromium. Set `ARYA_DASHBOARD_USERNAME` and
 `ARYA_DASHBOARD_PASSWORD` for a dashboard test account. The manual Crow job
 uses secrets `arya_dashboard_username` and `arya_dashboard_password`. The
 hermes-converse deployment job also needs these environment variables.
-The suite discovers the dashboard path from the device verification URI and
+The end-to-end flows discover the dashboard path from the device verification URI and
 Web authorization redirect. Both must use HTTPS on the host and port from
 `ARYA_URL` before the suite enters credentials.
 Set `ARYA_WEB_REDIRECT_URI` if the registered Arya Web callback differs
 from `https://arya.keryxion.dev/`.
 
-The suite checks whether the dashboard renders the device form and whether
-its signed-in API recognizes a fresh pending code. Each check requests its own
-device link and lets the code expire without approval. Web sign-in
+Separate diagnostics follow the Webapp link on Penny's home page. The form
+check needs no device grant. The signed-in API check requests a fresh code,
+checks it through the dashboard and lets it expire without approval. Web sign-in
 uses S256 PKCE and intercepts the callback before it reaches the hosted app.
 It checks state and issuer, redeems the code without cookies, checks replay
 rejection and opens a voice connection. Both tests revoke their temporary
