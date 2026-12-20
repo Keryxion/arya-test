@@ -90,8 +90,10 @@ It defaults to `https://penny.z13.org/ui` only for the Penny URL above.
 Set `ARYA_WEB_REDIRECT_URI` if the registered Arya Web callback differs
 from `https://arya.keryxion.dev/`.
 
-The suite opens the dashboard link page independently, then checks the gateway's
-advertised URLs and the actual approval controls for both flows. Web sign-in
+The suite checks whether the dashboard renders the device form and whether
+its signed-in API recognizes a fresh pending code. These checks run independently
+of the gateway's advertised URLs and the browser approval flows. The diagnostic
+code expires without approval. Web sign-in
 uses S256 PKCE and intercepts the callback before it reaches the hosted app.
 It checks state and issuer, redeems the code without cookies, checks replay
 rejection and opens a voice connection. Both tests revoke their temporary

@@ -71,6 +71,25 @@ async def test_dashboard_device_link_page(page, dashboard):
     await require_device_form(page)
 
 
+async def test_dashboard_can_check_pending_device_code(live_config, dashboard, page):
+    """Exercise the dashboard RPC independently of the advertised URL and rendered form."""
+    await sign_in(page, dashboard, dashboard / "link")
+    base = URL(live_config[0]).with_scheme("https").origin()
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as http:
+        response = await http.post(base / "v1/audio/oauth/device_authorization",
+                                   data={"client_id": "arya"}, allow_redirects=False)
+        assert response.status == 200
+        user_code = (await response.json())["user_code"]
+
+    # Check without approving. The pending code expires without issuing a credential.
+    api = dashboard / "api/plugins/hermes-converse/check"
+    response = await page.request.post(str(api), headers={"Origin": str(dashboard.origin())},
+                                       data={"user_code": user_code}, max_redirects=0)
+    if response.status != 200:
+        pytest.fail(f"Signed-in dashboard could not check a pending device code (HTTP {response.status})")
+    assert (await response.json()).get("status") == "pending"
+
+
 async def dashboard_session(page, dashboard, admin):
     # Keep signed-in dashboard cookies out of token exchanges and voice requests.
     cookies = await page.context.cookies(str(dashboard / "api/plugins/hermes-converse"))
