@@ -162,7 +162,7 @@ async def test_live_device_credential_voice_and_revocation(live_config, dashboar
     label = "arya-test-oauth-" + uuid.uuid4().hex
     api = dashboard / "api/plugins/hermes-converse"
     headers = {"Origin": str(dashboard.origin())}
-    credential_id, issued, revoked = None, False, False
+    credential_id, redemption_started, revoked = None, False, False
     clients = []
     timeout = aiohttp.ClientTimeout(total=30)
     async with aiohttp.ClientSession(timeout=timeout, cookie_jar=aiohttp.DummyCookieJar()) as http, \
@@ -198,9 +198,10 @@ async def test_live_device_credential_voice_and_revocation(live_config, dashboar
             except Error:
                 raise AssertionError("Dashboard device code approval failed") from None
             await asyncio.sleep(data["interval"])
+            # Penny may persist a credential even if the token response never arrives.
+            redemption_started = True
             response = await poll(data["device_code"])
             assert response.status == 200
-            issued = True
             grant = await response.json()
             token_type, fields = grant.get("token_type"), set(grant)
             assert token_type == "Bearer"
@@ -249,12 +250,12 @@ async def test_live_device_credential_voice_and_revocation(live_config, dashboar
         finally:
             closed = await asyncio.gather(*(client.close() for client in clients), return_exceptions=True)
             # Even a failed voice assertion must not leave a live test credential behind.
-            if issued and not revoked and credential_id is None:
+            if redemption_started and not revoked and credential_id is None:
                 response = await admin.get(api / "credentials", headers=headers)
                 assert response.status == 200, "Could not locate the temporary OAuth credential for cleanup"
                 credential_id = next((row["id"] for row in (await response.json())["credentials"]
                                       if row["label"] == label), None)
-            if issued and not revoked and credential_id is not None:
+            if not revoked and credential_id is not None:
                 response = await admin.delete(api / "credentials" / credential_id, headers=headers)
                 assert response.status == 200, "Test credential cleanup failed"
             assert not any(isinstance(result, BaseException) for result in closed), "Voice client cleanup failed"
