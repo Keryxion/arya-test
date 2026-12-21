@@ -89,7 +89,7 @@ async def test_malformed_opus_closes(client):
     c = await client(audio_format='opus')
     await c.ws.send_bytes(b'')
     await asyncio.wait_for(c.reader, 10)
-    assert c.ws.close_code == 4400
+    assert c.peer_close_code == 4400, f'peer close {c.peer_close_code}; local close {c.ws.close_code}'
 
 
 async def test_attachment_replaced_and_recipient_stable(client):
