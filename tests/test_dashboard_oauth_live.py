@@ -154,7 +154,7 @@ async def test_live_web_oauth_pkce(live_config, page):
             pytest.fail("Dashboard must reserve a new credential ID before Web approval")
         try:
             try:
-                await page.get_by_text("Connect Arya Web", exact=True).wait_for()
+                await page.get_by_role("heading", name="Connect Arya Web?", exact=True).wait_for()
                 await page.get_by_text(str(redirect), exact=False).wait_for()
                 await page.get_by_role("button", name="Approve", exact=True).click()
                 location = await asyncio.wait_for(callback, 15)

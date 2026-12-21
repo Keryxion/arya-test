@@ -2,6 +2,9 @@
 from yarl import URL
 
 
+WEB_CONSENT = "/dashboard-plugins/hermes-converse/dist/login.html"
+
+
 def dashboard_base(link: URL, origin: URL, *, web: bool = False) -> URL:
     """Accept the dashboard prefix from Hermes only on the configured HTTPS origin."""
     # Browsers omit explicit default ports, while yarl URL equality preserves them.
@@ -9,15 +12,16 @@ def dashboard_base(link: URL, origin: URL, *, web: bool = False) -> URL:
         link = link.with_port(None)
     if origin.is_default_port():
         origin = origin.with_port(None)
+    suffix = WEB_CONSENT if web else "/link"
     if (link.scheme != "https" or not link.host or link.user is not None
-            or link.origin() != origin or link.raw_name != "link" or link.fragment):
-        raise ValueError("Expected a dashboard /link URL on the configured HTTPS origin")
+            or link.origin() != origin or not link.raw_path.endswith(suffix) or link.fragment):
+        raise ValueError("Expected a dashboard approval URL on the configured HTTPS origin")
     if web:
         if len(link.query) != 1 or not link.query.get("login"):
             raise ValueError("Expected a single dashboard login handle")
     elif link.query:
         raise ValueError("Unexpected query in device verification URI")
-    return link.parent
+    return origin.with_path(link.raw_path[:-len(suffix)] or "/", encoded=True)
 
 
 def callback_code(location: str, redirect: URL, state: str, issuer: str) -> str:
