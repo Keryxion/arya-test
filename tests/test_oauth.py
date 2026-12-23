@@ -3,6 +3,7 @@ from yarl import URL
 
 from arya_test.oauth import callback_code, dashboard_base
 
+DEVICE_PAGE = "dashboard-plugins/hermes-converse/dist/device.html"
 WEB_PAGE = "dashboard-plugins/hermes-converse/dist/login.html"
 REDIRECT = URL("https://client.example/return")
 ISSUER = "https://gateway.example"
@@ -33,25 +34,25 @@ def test_reject_invalid_callback(location):
 @pytest.mark.parametrize("prefix", ["", "/ui", "/nested/hermes"])
 def test_discover_dashboard(prefix):
     base = URL(ISSUER + prefix)
-    link = base / "link"
+    link = base / DEVICE_PAGE
     assert dashboard_base(link, URL(ISSUER)) == base
     assert dashboard_base((base / WEB_PAGE).with_query(login="handle"), URL(ISSUER), web=True) == base
 
 
 @pytest.mark.parametrize("location", [
-    "http://gateway.example/ui/link",
-    "https://other.example/ui/link",
-    "https://gateway.example:8443/ui/link",
-    "https://user@gateway.example/ui/link",
-    "/ui/link",
-    ISSUER + "/ui/login",
-    ISSUER + "/ui/link#fragment",
+    "http://gateway.example/ui/" + DEVICE_PAGE,
+    "https://other.example/ui/" + DEVICE_PAGE,
+    "https://gateway.example:8443/ui/" + DEVICE_PAGE,
+    "https://user@gateway.example/ui/" + DEVICE_PAGE,
+    "/" + DEVICE_PAGE,
+    ISSUER + "/ui/link",
+    ISSUER + "/ui/" + DEVICE_PAGE + "#fragment",
 ])
 def test_reject_untrusted_dashboard(location):
     with pytest.raises(ValueError):
         dashboard_base(URL(location), URL(ISSUER))
     with pytest.raises(ValueError):
-        dashboard_base(URL(location).with_query(login="handle"), URL(ISSUER), web=True)
+        dashboard_base(URL(location.replace(DEVICE_PAGE, WEB_PAGE)).with_query(login="handle"), URL(ISSUER), web=True)
 
 
 @pytest.mark.parametrize("query", ["", "?login=", "?login=a&login=b", "?other=a"])
@@ -62,14 +63,14 @@ def test_require_web_login_handle(query):
 
 def test_reject_device_link_query():
     with pytest.raises(ValueError):
-        dashboard_base(URL(ISSUER + "/link?login=handle"), URL(ISSUER))
+        dashboard_base(URL(ISSUER + "/" + DEVICE_PAGE + "?login=handle"), URL(ISSUER))
 
 
 @pytest.mark.parametrize("link_port,server_port,expected", [
     (":443", "", ""), ("", ":443", ""), (":8443", ":8443", ":8443"),
 ])
 def test_dashboard_effective_port(link_port, server_port, expected):
-    link = URL(ISSUER + link_port + "/ui/link")
+    link = URL(ISSUER + link_port + "/ui/" + DEVICE_PAGE)
     origin = URL(ISSUER + server_port)
     base = URL(ISSUER + expected + "/ui")
     assert dashboard_base(link, origin) == base

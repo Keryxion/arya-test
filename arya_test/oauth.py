@@ -2,6 +2,7 @@
 from yarl import URL
 
 
+DEVICE_CONSENT = "/dashboard-plugins/hermes-converse/dist/device.html"
 WEB_CONSENT = "/dashboard-plugins/hermes-converse/dist/login.html"
 
 
@@ -12,7 +13,7 @@ def dashboard_base(link: URL, origin: URL, *, web: bool = False) -> URL:
         link = link.with_port(None)
     if origin.is_default_port():
         origin = origin.with_port(None)
-    suffix = WEB_CONSENT if web else "/link"
+    suffix = WEB_CONSENT if web else DEVICE_CONSENT
     if (link.scheme != "https" or not link.host or link.user is not None
             or link.origin() != origin or not link.raw_path.endswith(suffix) or link.fragment):
         raise ValueError("Expected a dashboard approval URL on the configured HTTPS origin")
