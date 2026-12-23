@@ -91,7 +91,8 @@ Web authorization redirect. Both must use HTTPS on the host and port from
 Set `ARYA_WEB_REDIRECT_URI` if the registered Arya Web callback differs
 from `https://arya.keryxion.dev/`.
 
-Separate diagnostics follow the Webapp link on Penny's home page. The form
+Device login opens the advertised `dist/device.html` plugin page. Separate
+diagnostics locate that page from the Webapp link on Penny's home page. The form
 check needs no device grant. The signed-in API check requests a fresh code,
 checks it through the dashboard and lets it expire without approval. Web sign-in
 uses S256 PKCE and intercepts the callback before it reaches the hosted app.

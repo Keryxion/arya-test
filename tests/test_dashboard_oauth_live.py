@@ -13,7 +13,7 @@ from playwright.async_api import Error, async_playwright
 from yarl import URL
 
 from arya_test.client import Client
-from arya_test.oauth import callback_code, dashboard_base
+from arya_test.oauth import DEVICE_CONSENT, callback_code, dashboard_base
 
 pytestmark = pytest.mark.live
 
@@ -69,7 +69,7 @@ async def require_device_form(page):
     try:
         await page.locator("#voice-code").wait_for()
     except Error:
-        raise AssertionError("Dashboard sign-in completed but /link did not show the voice device code form") from None
+        raise AssertionError("Dashboard sign-in completed but the approval page did not show the voice device code form") from None
 
 
 @pytest.fixture
@@ -79,12 +79,12 @@ async def dashboard_home(page, live_config):
     await page.goto(str(origin), wait_until="domcontentloaded")
     webapp = page.get_by_role("link", name=re.compile(r"^Webapp\b", re.I))
     href = await webapp.evaluate("a => a.href")
-    return dashboard_base(URL(href) / "link", origin)
+    return dashboard_base(URL(href) / DEVICE_CONSENT.lstrip("/"), origin)
 
 
 async def test_dashboard_device_link_page(page, dashboard_home):
     dashboard = dashboard_home
-    await sign_in(page, dashboard, dashboard / "link")
+    await sign_in(page, dashboard, dashboard / DEVICE_CONSENT.lstrip("/"))
     await require_device_form(page)
 
 
@@ -92,7 +92,7 @@ async def test_dashboard_can_check_pending_device_code(device_authorization, pag
     """Exercise the dashboard RPC independently of the rendered form."""
     _, data = device_authorization
     dashboard = dashboard_home
-    await sign_in(page, dashboard, dashboard / "link")
+    await sign_in(page, dashboard, dashboard / DEVICE_CONSENT.lstrip("/"))
     user_code = data["user_code"]
 
     # Check without approving. The pending code expires without issuing a credential.
@@ -209,7 +209,7 @@ async def test_live_device_credential_voice_and_revocation(live_config, device_a
 
         try:
             assert data["expires_in"] == 900 and data["interval"] == 5
-            await sign_in(page, dashboard, dashboard / "link")
+            await sign_in(page, dashboard, URL(data["verification_uri"]))
             await require_device_form(page)
             await dashboard_session(page, dashboard, admin)
 
@@ -258,11 +258,12 @@ async def test_live_device_credential_voice_and_revocation(live_config, device_a
                            if event["type"] == "transcript" and event.get("role") == "assistant")
             assert "four" in text.lower() or "4" in text, "Live model did not answer the arithmetic question"
 
-            # Voice tokens do not authorize management or Hermes's general API.
-            voice_headers = {**headers, "Authorization": "Bearer " + token}
+            # Probe both APIs as a device. A browser Origin can trigger a CORS
+            # rejection before either service checks the voice token.
+            voice_headers = {"Authorization": "Bearer " + token}
             response = await http.get(api / "credentials", headers=voice_headers, allow_redirects=False)
             assert response.status == 401
-            response = await http.get(base / "v1/capabilities", headers=voice_headers)
+            response = await http.get(base / "v1/capabilities", headers=voice_headers, allow_redirects=False)
             assert response.status == 401
 
             response = await admin.delete(api / "credentials" / credential_id, headers=headers, allow_redirects=False)
