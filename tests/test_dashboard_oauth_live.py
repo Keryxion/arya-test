@@ -258,11 +258,12 @@ async def test_live_device_credential_voice_and_revocation(live_config, device_a
                            if event["type"] == "transcript" and event.get("role") == "assistant")
             assert "four" in text.lower() or "4" in text, "Live model did not answer the arithmetic question"
 
-            # Voice tokens do not authorize management or Hermes's general API.
-            voice_headers = {**headers, "Authorization": "Bearer " + token}
+            # Probe both APIs as a device. A browser Origin can trigger a CORS
+            # rejection before either service checks the voice token.
+            voice_headers = {"Authorization": "Bearer " + token}
             response = await http.get(api / "credentials", headers=voice_headers, allow_redirects=False)
             assert response.status == 401
-            response = await http.get(base / "v1/capabilities", headers=voice_headers)
+            response = await http.get(base / "v1/capabilities", headers=voice_headers, allow_redirects=False)
             assert response.status == 401
 
             response = await admin.delete(api / "credentials" / credential_id, headers=headers, allow_redirects=False)
